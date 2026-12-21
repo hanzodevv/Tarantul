@@ -1,11 +1,13 @@
-import { Box, useApp, useInput, useStdout } from "ink";
+import { Box, useApp, useInput, useWindowSize } from "ink";
 import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type React from "react";
 import { markdownToAnsi } from "../render.js";
+import { ScrollThumb } from "./ScrollThumb.js";
+import { WindowedList, type WindowedListRef } from "./WindowedList.js";
 import { filterCommands } from "./commands.js";
+import type { SlashCommand } from "./commands.js";
 import { Banner, InputBar, Item, LiveRegion, SelectPrompt, SuggestionList } from "./components.js";
 import { StatusBar, TipBar } from "./primitives.js";
-import { ScrollThumb } from "./ScrollThumb.js";
 import {
   appSliceReduce,
   deleteBeforeCursor,
@@ -20,10 +22,7 @@ import {
   resetInput,
 } from "./state.js";
 import type { UiSlice } from "./state.js";
-import { rows } from "./theme.js";
 import type { ReplayEntry, SelectorSpec, TranscriptItem, UiBridge } from "./types.js";
-import { WindowedList, type WindowedListRef } from "./WindowedList.js";
-import { TitleBar } from "./TitleBar.js";
 
 export interface AppProps {
   bridge: UiBridge;
@@ -54,6 +53,8 @@ interface PendingSelector {
   spec: SelectorSpec;
   resolve: (index: number | null) => void;
 }
+
+const EMPTY_SUGGESTIONS: readonly SlashCommand[] = [];
 
 function seedItems(initial: ReplayEntry[]): { nextId: number; items: TranscriptItem[] } {
   let nextId = 1;
@@ -107,9 +108,14 @@ const MemoizedItem = memo(
   (prev, next) => prev.item === next.item,
 );
 
+/** Coalesce streaming deltas into ~30ms frames so long streams don't thrash React. */
+const DELTA_FLUSH_MS = 30;
+/** Auto-scroll follow cadence while content is streaming. */
+const AUTO_SCROLL_MS = 33;
+
 export function App(props: AppProps): React.ReactElement {
   const { exit } = useApp();
-  const { stdout } = useStdout();
+  const { rows: screenRows } = useWindowSize();
 
   // -------------------------------------------------------------------------
   // One combined reducer for the transcript + live slices. They are coupled
@@ -128,8 +134,6 @@ export function App(props: AppProps): React.ReactElement {
   // -------------------------------------------------------------------------
   // UiSlice + history + selector. `localHistory` lives outside the reducer
   // because it is only touched on submit (rare) and history navigation.
-  // `ui.histIdx` is seeded to `history.length` so the first ↑ loads the most
-  // recent entry instead of the oldest (was 0 → jumped to entries[0]).
   // -------------------------------------------------------------------------
 
   const [ui, setUi] = useState<UiSlice>(() => ({
@@ -144,66 +148,101 @@ export function App(props: AppProps): React.ReactElement {
   const scrollRef = useRef<WindowedListRef>(null);
 
   // -------------------------------------------------------------------------
-  // Auto-scroll: throttled to once every 50 ms. Bursty token streams would
-  // otherwise hammer the measure path inside the WindowedList / live region.
-  // We track `scrollOffset` so manual scroll-up keeps the user where they
-  // are — see also the follow-bottom state below (#8-modul foundation).
+  // Scroll state. The WindowedList reports its own measured geometry so the
+  // scrollbar and page keys use the exact same viewport/height the list uses.
   // -------------------------------------------------------------------------
 
   const [scrollOffset, setScrollOffset] = useState(0);
   const [followBottom, setFollowBottom] = useState(true);
-
-  // Real content height reported by the WindowedList. Used by the scroll thumb
-  // so its proportional geometry reflects the actual transcript height
-  // instead of the viewport estimate. Named distinctly from the derived
-  // `contentHeight` below (the viewport budget) to avoid shadowing.
   const [transcriptContentHeight, setTranscriptContentHeight] = useState(0);
+  const [measuredViewportHeight, setMeasuredViewportHeight] = useState(0);
 
-  const autoScrollPendingRef = useRef(false);
+  const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: content changes are the trigger for scheduling a follow-bottom scroll.
   useEffect(() => {
     if (!followBottom) return;
-    const ref = scrollRef.current;
-    if (!ref) return;
-    if (autoScrollPendingRef.current) return;
-    autoScrollPendingRef.current = true;
-    const handle = setTimeout(() => {
-      autoScrollPendingRef.current = false;
+    if (transcriptContentHeight <= 0 && measuredViewportHeight <= 0) return;
+    if (autoScrollTimerRef.current !== null) return;
+    autoScrollTimerRef.current = setTimeout(() => {
+      autoScrollTimerRef.current = null;
+      const ref = scrollRef.current;
+      if (!ref) return;
       ref.scrollToBottom();
-      // After auto-scroll, the ref is at the bottom; reflect it in state.
       setScrollOffset(ref.getScrollOffset());
-    }, 50);
-    return () => clearTimeout(handle);
-  }, [transcript.items.length, live.assistant, live.tools.length, followBottom]);
-
-  // -------------------------------------------------------------------------
-  // Re-measure on terminal resize. Ink 7's useStdout exposes the same stdout
-  // we listen on directly; the original duplicate `process.stdout` listener
-  // is no longer needed.
-  // -------------------------------------------------------------------------
+    }, AUTO_SCROLL_MS);
+  }, [
+    transcript.items.length,
+    live.assistant,
+    live.tools.length,
+    followBottom,
+    transcriptContentHeight,
+    measuredViewportHeight,
+  ]);
 
   useEffect(() => {
-    if (!stdout) return;
-    const onResize = (): void => {
-      scrollRef.current?.remeasure();
-    };
-    stdout.on("resize", onResize);
     return () => {
-      stdout.off("resize", onResize);
+      if (autoScrollTimerRef.current !== null) {
+        clearTimeout(autoScrollTimerRef.current);
+        autoScrollTimerRef.current = null;
+      }
     };
-  }, [stdout]);
+  }, []);
+
+  // Cancel any queued follow-bottom scroll as soon as the user scrolls away.
+  useEffect(() => {
+    if (followBottom) return;
+    if (autoScrollTimerRef.current !== null) {
+      clearTimeout(autoScrollTimerRef.current);
+      autoScrollTimerRef.current = null;
+    }
+  }, [followBottom]);
+
+  // A cleared transcript (new/switch/delete session) starts following again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: generation bump is the reset trigger.
+  useEffect(() => {
+    setFollowBottom(true);
+  }, [transcript.generation]);
 
   // -------------------------------------------------------------------------
-  // Bridge subscription. Events are dispatched into the single slice reducer.
-  // The selector is set imperatively because its `resolve` callback must come
-  // from the imperative side, not from React state. Returning the unsubscribe
-  // function from this effect so React actually cleans up the listener.
+  // Bridge subscription. Assistant deltas are coalesced into short frames;
+  // every other event flushes pending deltas first to preserve ordering.
   // -------------------------------------------------------------------------
 
   useEffect(() => {
-    return props.bridge.onEvent((e) => {
+    let pendingDelta = "";
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flush = (): void => {
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!pendingDelta) return;
+      const text = pendingDelta;
+      pendingDelta = "";
+      dispatchSlice({ type: "event", e: { t: "assistant-delta", text } });
+    };
+
+    const unsubscribe = props.bridge.onEvent((e) => {
+      if (e.t === "assistant-delta") {
+        pendingDelta += e.text;
+        if (flushTimer === null) {
+          flushTimer = setTimeout(() => {
+            flushTimer = null;
+            flush();
+          }, DELTA_FLUSH_MS);
+        }
+        return;
+      }
+      flush();
       dispatchSlice({ type: "event", e });
       if (e.t === "select") setSelector({ spec: e.spec, resolve: e.resolve });
     });
+
+    return () => {
+      unsubscribe();
+      flush();
+    };
   }, [props.bridge]);
 
   // Reset the highlight to the first option whenever a new selector appears.
@@ -219,7 +258,10 @@ export function App(props: AppProps): React.ReactElement {
   // Derived render-time values
   // -------------------------------------------------------------------------
 
-  const suggestions = ui.input !== ui.dismissedFor ? filterCommands(ui.input) : [];
+  const suggestions = useMemo<readonly SlashCommand[]>(
+    () => (ui.input !== ui.dismissedFor ? filterCommands(ui.input) : EMPTY_SUGGESTIONS),
+    [ui.input, ui.dismissedFor],
+  );
   const acVisible = !selector && !live.busy && suggestions.length > 0;
 
   const requestExit = (): void => {
@@ -356,7 +398,7 @@ export function App(props: AppProps): React.ReactElement {
     return true;
   };
 
-  const handleAutocomplete = (ch: string | undefined, key: KeyFlags): boolean => {
+  const handleAutocomplete = (_ch: string | undefined, key: KeyFlags): boolean => {
     if (!acVisible) return false;
     if (key.upArrow) {
       setUi((s) => ({
@@ -389,16 +431,15 @@ export function App(props: AppProps): React.ReactElement {
   };
 
   const handleIdle = (ch: string | undefined, key: KeyFlags): boolean => {
-    const viewport = Math.max(1, Math.floor((stdout?.rows ?? 24) / 2));
+    const ref = scrollRef.current;
+    const viewport = Math.max(1, ref?.getViewportHeight() ?? Math.max(1, screenRows - 12));
     if (key.pageUp) {
-      scrollRef.current?.scrollBy(-viewport);
+      ref?.scrollBy(-viewport);
       setFollowBottom(false);
       return true;
     }
     if (key.pageDown) {
-      scrollRef.current?.scrollBy(viewport);
-      // If we land on (or past) the bottom, re-engage auto-scroll.
-      const ref = scrollRef.current;
+      ref?.scrollBy(viewport);
       if (ref && ref.getScrollOffset() >= ref.getBottomOffset() - 1) {
         setFollowBottom(true);
       }
@@ -437,25 +478,22 @@ export function App(props: AppProps): React.ReactElement {
 
   useInput((ch, key) => {
     const k = key as KeyFlags;
-    if (handleCtrlC(ch, k)) return;
+    // Selector owns input while open (so Ctrl-C cancels the prompt instead of
+    // canceling the running task).
     if (handleSelector(ch, k)) return;
+    if (handleCtrlC(ch, k)) return;
     if (handleBusy(ch, k)) return;
     if (handleAutocomplete(ch, k)) return;
     handleIdle(ch, k);
   });
 
   // -------------------------------------------------------------------------
-  // Layout
+  // Layout. Flex-driven: the transcript consumes whatever space is left after
+  // the pinned bottom zones, and the root clips any overflow.
   // -------------------------------------------------------------------------
-
-  const screenRows = stdout?.rows ?? 24;
-  const contentHeight = Math.max(6, screenRows - rows.pinned);
 
   const showBannerNow = props.showBanner && transcript.generation === 0;
 
-  // Windowed items: optional banner (when generation === 0) plus the finalized
-  // transcript. Each entry carries a stable React node + key so the
-  // windowed list can skip re-rendering off-screen rows.
   const renderedEntries = useMemo<ReadonlyArray<{ key: string; node: React.ReactNode }>>(() => {
     const entries: { key: string; node: React.ReactNode }[] = [];
     if (showBannerNow) {
@@ -473,11 +511,6 @@ export function App(props: AppProps): React.ReactElement {
     return entries;
   }, [showBannerNow, props.version, props.model, transcript.items]);
 
-  // Reserve rows for the live region (assistant + tools + spinner) so the
-  // windowed list's viewport math stays accurate even while streaming.
-  const liveRows = live.busy || live.assistant || live.tools.length > 0 ? 6 : 0;
-  const listViewport = Math.max(3, contentHeight - liveRows);
-
   const itemKeyFn = useMemo(
     () =>
       (entry: { key: string; node: React.ReactNode }): string =>
@@ -492,36 +525,42 @@ export function App(props: AppProps): React.ReactElement {
     [],
   );
 
-  return (
-    <Box flexDirection="column" height={screenRows} width="100%">
-      {/* ── TOP: pinned title bar ── */}
-      {/*<TitleBar version={props.version} model={props.model} />*/}
+  const viewportHeight =
+    measuredViewportHeight > 0 ? measuredViewportHeight : Math.max(1, screenRows - 12);
 
-      {/* ── MIDDLE: scrollable content viewport (windowed + scrollbar) ── */}
-      <Box flexDirection="row" height={listViewport} overflow="hidden">
-        <Box flexShrink={1} flexGrow={1} overflow="hidden">
-          <WindowedList
-            ref={scrollRef}
-            items={renderedEntries}
-            itemKey={itemKeyFn}
-            renderItem={renderItemFn}
-            viewportHeight={listViewport}
-            estimatedHeight={3}
-            overscan={6}
-            scrollOffset={scrollOffset}
-            onScroll={setScrollOffset}
-            onContentHeightChange={setTranscriptContentHeight}
-          />
-        </Box>
+  return (
+    <Box flexDirection="column" width="100%" height={screenRows} overflow="hidden">
+      {/* ── MIDDLE: scrollable content viewport (flexGrow consumes free space) ── */}
+      <Box
+        flexDirection="row"
+        flexGrow={1}
+        flexShrink={1}
+        minHeight={0}
+        width="100%"
+        overflow="hidden"
+      >
+        <WindowedList
+          ref={scrollRef}
+          items={renderedEntries}
+          itemKey={itemKeyFn}
+          renderItem={renderItemFn}
+          viewportHeight={Math.max(1, screenRows - 12)}
+          estimatedHeight={3}
+          overscan={6}
+          scrollOffset={scrollOffset}
+          onScroll={setScrollOffset}
+          onContentHeightChange={setTranscriptContentHeight}
+          onViewportHeightChange={setMeasuredViewportHeight}
+        />
         <ScrollThumb
           contentHeight={transcriptContentHeight}
-          viewportHeight={listViewport}
+          viewportHeight={viewportHeight}
           scrollOffset={scrollOffset}
-          trackHeight={listViewport}
+          trackHeight={viewportHeight}
         />
       </Box>
 
-      {/* ── PINNED: live streaming region (always at the bottom) ── */}
+      {/* ── PINNED: live streaming region (bounded height, clipped) ── */}
       <LiveRegion
         assistant={live.assistant}
         tools={live.tools}
@@ -529,7 +568,7 @@ export function App(props: AppProps): React.ReactElement {
         busyLabel={live.busyLabel}
       />
 
-      {/* ── BOTTOM: selector overlay OR input + hints ── */}
+      {/* ── BOTTOM: selector overlay OR suggestion menu + input ── */}
       {selector ? (
         <SelectPrompt spec={selector.spec} selectedIndex={ui.selIndex} />
       ) : (

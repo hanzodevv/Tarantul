@@ -1,3 +1,4 @@
+import { nextGraphemeBoundary, prevGraphemeBoundary } from "../../utils/text.js";
 import type { RunningTool, TranscriptItem, UiEvent } from "./types.js";
 
 /**
@@ -272,25 +273,26 @@ export function insertChar(ui: UiSlice, ch: string): UiSlice {
   };
 }
 
-/** Delete the character immediately before the cursor (backspace / delete). */
+/** Delete the grapheme immediately before the cursor (backspace / delete). */
 export function deleteBeforeCursor(ui: UiSlice): UiSlice {
   if (ui.cursor <= 0) return ui;
+  const prev = prevGraphemeBoundary(ui.input, ui.cursor);
   return {
     ...ui,
-    input: ui.input.slice(0, ui.cursor - 1) + ui.input.slice(ui.cursor),
-    cursor: ui.cursor - 1,
+    input: ui.input.slice(0, prev) + ui.input.slice(ui.cursor),
+    cursor: prev,
     acIndex: 0,
   };
 }
 
-/** Move the cursor left, clamped at 0. */
+/** Move the cursor left by one grapheme, clamped at 0. */
 export function moveCursorLeft(ui: UiSlice): UiSlice {
-  return { ...ui, cursor: Math.max(0, ui.cursor - 1) };
+  return { ...ui, cursor: prevGraphemeBoundary(ui.input, ui.cursor) };
 }
 
-/** Move the cursor right, clamped at `input.length`. */
+/** Move the cursor right by one grapheme, clamped at `input.length`. */
 export function moveCursorRight(ui: UiSlice): UiSlice {
-  return { ...ui, cursor: Math.min(ui.input.length, ui.cursor + 1) };
+  return { ...ui, cursor: nextGraphemeBoundary(ui.input, ui.cursor) };
 }
 
 /** Reset input box to empty (after submit, after `/stop`, etc). */
