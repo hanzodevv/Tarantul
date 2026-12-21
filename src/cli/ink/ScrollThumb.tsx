@@ -7,10 +7,12 @@ import { layout } from "./theme.js";
 /**
  * Rendered scrollbar thumb for the windowed viewport.
  *
+ * Always occupies exactly one column (even when the content fits) so the
+ * transcript width never toggles by a column — toggling would re-wrap every
+ * message and force a full re-measure on every scrollability change.
+ *
  * Drawn as a single column of full-block glyphs; the active thumb rows are
  * tinted with `layout.scrollbar.thumb`, the rest with `layout.scrollbar.track`.
- * The actual geometry (height + position) is delegated to `thumbGeometry` so
- * the math is unit-tested independently of React.
  */
 export interface ScrollThumbProps {
   contentHeight: number;
@@ -25,29 +27,27 @@ export const ScrollThumb = memo(function ScrollThumb({
   viewportHeight,
   scrollOffset,
   trackHeight,
-}: ScrollThumbProps): React.ReactElement | null {
-  const track = trackHeight ?? Math.max(1, viewportHeight);
+}: ScrollThumbProps): React.ReactElement {
+  const track = Math.max(1, trackHeight ?? Math.max(1, viewportHeight));
   const geom = thumbGeometry({
     track,
     viewport: viewportHeight,
     content: contentHeight,
     scroll: scrollOffset,
   });
-  if (!geom) return null;
 
-  const { thumbHeight, thumbTop } = geom;
   const rows: React.ReactElement[] = [];
   for (let i = 0; i < track; i++) {
-    const inThumb = i >= thumbTop && i < thumbTop + thumbHeight;
+    const inThumb = geom !== null && i >= geom.thumbTop && i < geom.thumbTop + geom.thumbHeight;
     rows.push(
       <Text key={`thumb-${i}`} color={inThumb ? layout.scrollbar.thumb : layout.scrollbar.track}>
-        {inThumb ? "█" : "▁"}
+        {geom === null ? " " : inThumb ? "█" : "▁"}
       </Text>,
     );
   }
 
   return (
-    <Box flexDirection="column" width={1} flexShrink={0}>
+    <Box flexDirection="column" width={1} flexShrink={0} height={track}>
       {rows}
     </Box>
   );

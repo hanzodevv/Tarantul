@@ -30,7 +30,8 @@ export function thumbGeometry({
   if (track <= 0 || content <= 0) return null;
   const safeTrack = Math.max(1, track);
   const thumbHeight = Math.max(1, Math.floor((safeTrack * viewport) / content));
-  const maxOffset = Math.max(1, content - viewport);
+  const maxOffset = content - viewport;
+  if (maxOffset <= 0) return null;
   const thumbTop = Math.max(
     0,
     Math.min(safeTrack - thumbHeight, Math.floor((safeTrack - thumbHeight) * (scroll / maxOffset))),

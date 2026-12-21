@@ -2,6 +2,9 @@
 // ANSI escape helpers
 // ---------------------------------------------------------------------------
 
+import stringWidth from "string-width";
+import { truncateToWidth } from "../utils/text.js";
+
 const ESC = "\x1b[";
 
 export const ansi = {
@@ -39,24 +42,12 @@ export function stripAnsi(s: string): string {
 }
 
 /**
- * Approximate terminal display width: emoji/CJK/fullwidth code points count
- * as 2 columns, ANSI codes and joiners as 0. Good enough to right-align the
- * banner box borders around the strings we render ourselves.
+ * Terminal display width in columns, matching Ink's own measurement via
+ * `string-width` (handles ANSI escapes, wide CJK, emoji clusters, ZWJ and
+ * variation selectors consistently).
  */
 export function displayWidth(s: string): number {
-  let w = 0;
-  for (const ch of stripAnsi(s)) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (cp === 0xfe0f || cp === 0x200d) continue; // variation selector / ZWJ
-    const wide =
-      cp >= 0x1f000 || // emoji planes
-      (cp >= 0x2e80 && cp <= 0xa4cf) || // CJK
-      (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul
-      (cp >= 0xf900 && cp <= 0xfaff) || // CJK compatibility
-      (cp >= 0xff00 && cp <= 0xff60); // fullwidth forms
-    w += wide ? 2 : 1;
-  }
-  return w;
+  return stringWidth(s);
 }
 
 // ---------------------------------------------------------------------------
@@ -302,7 +293,7 @@ function pathBaseName(p: unknown): string {
 function truncateCmd(cmd: unknown, max = 48): string {
   if (typeof cmd !== "string") return "";
   const c = cmd.trim().replace(/\s+/g, " ");
-  return c.length > max ? `${c.slice(0, max - 1)}…` : c;
+  return truncateToWidth(c, max);
 }
 
 /**

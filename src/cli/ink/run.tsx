@@ -1,5 +1,6 @@
 import { withFullScreen } from "fullscreen-ink";
 import { render } from "ink";
+import { getLogLevel, setLogLevel } from "../../utils/logger.js";
 import { App, type AppProps } from "./App.js";
 
 export interface InkHandle {
@@ -21,22 +22,48 @@ export function mountApp(props: AppProps): InkHandle {
   const isInteractive = process.stdin.isTTY && process.stdout.isTTY;
 
   if (isInteractive) {
+    // While Ink owns the alternate screen, any log write (even to stderr)
+    // would land on top of a rendered frame and desynchronise line accounting.
+    // Silence logging for the lifetime of the mounted app, then restore.
+    const previousLevel = getLogLevel();
+    setLogLevel("silent");
+    let restored = false;
+    const restoreLogs = (): void => {
+      if (restored) return;
+      restored = true;
+      setLogLevel(previousLevel);
+    };
+
     const fs = withFullScreen(<App {...props} />, {
       // We manage exit ourselves (exit/quit, Ctrl-C) so Ink's default Ctrl-C
       // handling doesn't race with our quit path.
       exitOnCtrlC: false,
     });
 
-    // start() is async but we don't await — the app renders immediately.
-    // waitUntilExit() will resolve only after the Ink app exits.
-    void fs.start();
+    // start() switches to the alternate screen and renders the tree; await it
+    // inside waitUntilExit so callers never observe the pre-start instance.
+    const started = fs.start().catch((error: unknown) => {
+      restoreLogs();
+      throw error;
+    });
 
     return {
-      waitUntilExit: () => fs.waitUntilExit() as Promise<void>,
+      waitUntilExit: async () => {
+        try {
+          await started;
+          await (fs.waitUntilExit() as Promise<void>);
+        } finally {
+          restoreLogs();
+        }
+      },
       unmount: () => {
         // fullscreen-ink restores the terminal automatically on exit via
         // useApp().exit(). Manual unmount is a last-resort safety net.
-        fs.instance?.unmount();
+        try {
+          fs.instance?.unmount();
+        } finally {
+          restoreLogs();
+        }
       },
     };
   }

@@ -59,6 +59,7 @@ import { ansi, printProgress, printResponse, styled } from "./render.js";
 import { CliHistory, readStdin } from "./repl.js";
 import { runSettingsMenu } from "./settings-menu.js";
 import { VERSION } from "../version.js";
+import { setLogLevel } from "../utils/logger.js";
 
 const LOGO = "🕷️";
 
@@ -208,7 +209,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
   const portOverride = flagStr(args, "port", "p");
   const showLogs = flagBool(args, "logs");
 
-  if (!showLogs) process.env["LOG_LEVEL"] = "silent";
+  if (!showLogs) setLogLevel("silent");
 
   const cfg = loadRuntimeConfig(configPath, workspace);
   const wsPath = getWorkspacePathFromConfig(cfg);
@@ -457,7 +458,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
 
   if (!showLogs) {
     // Suppress pino output for clean CLI experience
-    process.env["LOG_LEVEL"] = "silent";
+    setLogLevel("silent");
   }
 
   // First run: no config yet and an interactive terminal → guided setup wizard,
