@@ -24,14 +24,28 @@ export interface ComposerProps {
   onDraft: (text: string) => void;
   /** Draft restored when the composer mounts (survives modals and resizes). */
   draft: string;
+  /** Messages waiting for the running turn to finish. */
+  queued?: number;
+  /** Click on the model name opens the model picker. */
+  onModelClick?: () => void;
 }
 
 /**
  * Rounded input box: `❯` prompt, 1..8 line textarea (scrolls after that) and
- * the model name on the right (start-screen.png). No placeholder text — the
- * mockups show an empty box with the block cursor.
+ * the model name on the right (start-screen.png); while the agent works and
+ * messages are waiting the right side shows `queued: N`. No placeholder text —
+ * the mockups show an empty box with the block cursor.
  */
-export function Composer({ textareaRef, model, focused, onSubmit, onDraft, draft }: ComposerProps) {
+export function Composer({
+  textareaRef,
+  model,
+  focused,
+  onSubmit,
+  onDraft,
+  draft,
+  queued = 0,
+  onModelClick,
+}: ComposerProps) {
   const [rows, setRows] = useState(() => clampRows(draft.split("\n").length));
 
   // Freshly mounted after an overlay or a resize: `initialValue` restores the
@@ -80,9 +94,12 @@ export function Composer({ textareaRef, model, focused, onSubmit, onDraft, draft
           onSubmit={onSubmit}
           onContentChange={sync}
         />
-        <text fg={palette.muted} flexShrink={0}>
-          {shortModel(model)}
-        </text>
+        <box flexDirection="row" flexShrink={0} gap={2}>
+          {queued > 0 ? <text fg={palette.secondary}>{`queued: ${queued}`}</text> : null}
+          <text fg={palette.muted} onMouseDown={() => onModelClick?.()}>
+            {shortModel(model)}
+          </text>
+        </box>
       </box>
     </box>
   );
@@ -95,9 +112,11 @@ export function Composer({ textareaRef, model, focused, onSubmit, onDraft, draft
 export function Autocomplete({
   items,
   index,
+  onPick,
 }: {
   items: readonly CommandDef[];
   index: number;
+  onPick?: (index: number) => void;
 }) {
   return (
     <box flexShrink={0} paddingLeft={2} paddingRight={2} marginBottom={1}>
@@ -120,6 +139,7 @@ export function Autocomplete({
               paddingLeft={2}
               paddingRight={2}
               backgroundColor={selected && !palette.monochrome ? palette.border : palette.surface}
+              onMouseDown={() => onPick?.(i)}
             >
               <text fg={palette.primary} attributes={emphasis}>
                 {command.slash}

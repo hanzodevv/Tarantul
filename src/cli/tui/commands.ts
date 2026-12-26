@@ -25,7 +25,7 @@ export const COMMANDS: readonly CommandDef[] = [
     slash: "/new",
     description: "start a new chat",
     aliases: [],
-    local: false,
+    local: true,
     keywords: ["session", "chat"],
   },
   {
@@ -33,7 +33,7 @@ export const COMMANDS: readonly CommandDef[] = [
     slash: "/sessions",
     description: "list & switch chats",
     aliases: [],
-    local: false,
+    local: true,
     keywords: ["resume", "history"],
   },
   {
@@ -41,7 +41,7 @@ export const COMMANDS: readonly CommandDef[] = [
     slash: "/delete",
     description: "delete a saved chat",
     aliases: [],
-    local: false,
+    local: true,
     keywords: ["remove", "session"],
   },
   {
@@ -49,7 +49,7 @@ export const COMMANDS: readonly CommandDef[] = [
     slash: "/model",
     description: "switch model",
     aliases: [],
-    local: false,
+    local: true,
     keywords: ["provider"],
   },
   {

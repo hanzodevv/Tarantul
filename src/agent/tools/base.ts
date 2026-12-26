@@ -15,6 +15,11 @@ export interface PermissionRequest {
   action: string;
   /** Which guard blocked it (human-readable). */
   reason: string;
+  /**
+   * Raw tool arguments, when the guard site has them. Optional and additive:
+   * front ends use it to show a diff for write_file / edit_file.
+   */
+  args?: Record<string, unknown>;
 }
 
 /**

@@ -40,6 +40,23 @@ export const MODAL_HINTS: readonly Hint[] = [
   { key: "esc", label: "cancel" },
 ];
 
+/** Inline permission prompt (chat-permission.png). */
+export const PERMISSION_HINTS: readonly Hint[] = [
+  { key: "↑↓", label: "select" },
+  { key: "enter", label: "confirm" },
+  { key: "esc", label: "deny" },
+];
+
+/** Command palette open. */
+export const PALETTE_HINTS: readonly Hint[] = [
+  { key: "↑↓", label: "select" },
+  { key: "enter", label: "run" },
+  { key: "esc", label: "close" },
+];
+
+/** Busy with queued messages: how to drop the last one. */
+export const QUEUE_HINT: Hint = { key: "ctrl+x", label: "drop queued" };
+
 /** Parse a legacy `SelectorSpec.hint` such as "↑↓ select · enter choose · esc cancel". */
 export function parseHint(spec: string | undefined): readonly Hint[] {
   if (!spec) return MODAL_HINTS;
@@ -79,6 +96,12 @@ export const SPINNER_MS = 80;
 
 /** Streaming text is flushed at most this often (DESIGN.md `stream-flush`). */
 export const STREAM_FLUSH_MS = 33;
+
+/** Enter in the permission prompt is ignored for this long after it appears (DESIGN.md). */
+export const PERMISSION_ENTER_GUARD_MS = 300;
+
+/** Info toasts live this long (DESIGN.md `toast-lifetime`); errors never fade. */
+export const TOAST_MS = 4000;
 
 /** True when the user asked for a static spinner. */
 export function isReducedMotion(env: NodeJS.ProcessEnv = process.env): boolean {

@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/react */
 import {
   type KeyEvent,
+  type MouseEvent as OtuiMouseEvent,
   RGBA,
   type ScrollBoxRenderable,
   type TextareaRenderable,
@@ -13,6 +14,13 @@ import { type CommandDef, filterCommands, findCommand } from "./commands.js";
 import { Autocomplete, Composer } from "./components/composer.js";
 import { Header, StartView, StatusBar, TooSmall } from "./components/frame.js";
 import { Modal } from "./components/modal.js";
+import { PaletteModal } from "./components/palette.js";
+import {
+  PERMISSION_DECISIONS,
+  PERMISSION_OPTION_COUNT,
+  PermissionCard,
+} from "./components/permission.js";
+import { NewMessagesHint, Toasts } from "./components/toasts.js";
 import { Transcript } from "./components/transcript.js";
 import { helpLines, statusLines, usageLines } from "./format.js";
 import {
@@ -20,10 +28,23 @@ import {
   BUSY_HINTS,
   CHAT_HINTS,
   DOUBLE_CTRL_C_MS,
+  PALETTE_HINTS,
+  PERMISSION_ENTER_GUARD_MS,
+  PERMISSION_HINTS,
+  QUEUE_HINT,
   QUIT_ARMED_HINTS,
+  TOAST_MS,
   parseHint,
 } from "./keymap.js";
-import { type TuiState, createTuiStore, useTuiState } from "./store.js";
+import { filterPalette } from "./palette.js";
+import {
+  type TuiState,
+  answerModal,
+  answerPermission,
+  askModal,
+  createTuiStore,
+  useTuiState,
+} from "./store.js";
 import { palette } from "./theme.js";
 import type { ReplayEntry, UiBridge } from "./types.js";
 
@@ -36,8 +57,6 @@ export interface TuiProps {
   workspace: string;
   initialTranscript: ReplayEntry[];
   history: readonly string[];
-  /** Awaited before the app exits (summarize-on-leave). Must settle. */
-  onBeforeExit: () => Promise<void>;
   /** Tears the renderer down; the mount handle resolves. */
   onExit: () => void;
 }
@@ -55,22 +74,37 @@ function suggestionsFor(state: TuiState): CommandDef[] {
   return filterCommands(state.draft);
 }
 
+function sessionOptions(
+  choices: { title: string; detail: string }[],
+): { label: string; detail?: string }[] {
+  return choices.map((c) => (c.detail ? { label: c.title, detail: c.detail } : { label: c.title }));
+}
+
 /**
- * Fullscreen frame: header, transcript (or the start screen), the composer or
- * an overlay, and the status bar. All agent traffic arrives through the bridge;
- * everything the user does goes out through {@link TuiActions}.
+ * Fullscreen frame: header, transcript (or the start screen), inline permission
+ * card, overlays (modal, palette, autocomplete, composer) and the status bar.
+ * Agent traffic arrives through the bridge; everything the user does goes out
+ * through {@link TuiActions} — the TUI owns the prompts, main.ts the session
+ * store and the turns.
  */
 export function App(props: TuiProps): ReactNode {
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
   // Created once: later prop changes arrive as events, not as new props.
   const [store] = useState(() =>
-    createTuiStore({ entries: props.initialTranscript, history: props.history }),
+    createTuiStore({
+      entries: props.initialTranscript,
+      history: props.history,
+      model: props.model,
+    }),
   );
   const state = useTuiState(store);
   const textareaRef = useRef<TextareaRenderable | null>(null);
   const scrollRef = useRef<ScrollBoxRenderable | null>(null);
   const quittingRef = useRef(false);
+  const toastTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const [permissionIndex, setPermissionIndex] = useState(0);
+  const [modelPicker, setModelPicker] = useState<{ provider: string; ids: string[] } | null>(null);
 
   const { actions, bridge } = props;
 
@@ -100,26 +134,203 @@ export function App(props: TuiProps): ReactNode {
     return () => clearTimeout(id);
   }, [state.quitArmedUntil, store]);
 
+  // A fresh permission prompt always starts on "Yes".
+  useEffect(() => {
+    if (state.permission) setPermissionIndex(0);
+  }, [state.permission]);
+
+  // Info toasts expire; error toasts stay until dismissed.
+  useEffect(() => {
+    for (const toast of state.toasts) {
+      if (toast.tone !== "info" || toastTimers.current.has(toast.id)) continue;
+      const id = toast.id;
+      const timer = setTimeout(() => {
+        toastTimers.current.delete(id);
+        store.dispatch({ type: "dismiss-toast", id });
+      }, TOAST_MS);
+      toastTimers.current.set(id, timer);
+    }
+  }, [state.toasts, store]);
+
+  useEffect(() => {
+    const timers = toastTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
   const suggestions = suggestionsFor(state);
   const acOpen = suggestions.length > 0;
   const modal = state.modal;
+  const permission = state.permission;
   const busy = state.live.busy;
+  const heavyOverlay = modal !== null || state.palette.open;
   const tooSmall = width < MIN_COLUMNS || height < MIN_ROWS;
   const empty =
     state.transcript.items.length === 0 && !state.live.assistant && state.live.tools.length === 0;
 
-  const submitLine = useCallback(
+  /**
+   * The leaving flow shared by `/new`, `/sessions` and quit: offer to
+   * summarize the pending turns (Yes / No, Esc = No), then run the chosen
+   * branch. A no-op when there is nothing to summarize.
+   */
+  const runLeaveFlow = useCallback(async (): Promise<void> => {
+    if (!actions.hasPendingSummary()) return;
+    const choice = await askModal(store, {
+      title: "Summarize this session to memory?",
+      options: [{ label: "Yes" }, { label: "No" }],
+      escResolvesTo: 1,
+      accent: "info",
+      hint: "↑↓ select · enter choose · esc no",
+    });
+    if (choice === 0) await actions.summarizeSession();
+    else await actions.skipSummary();
+  }, [actions, store]);
+
+  const startNewSession = useCallback(async (): Promise<void> => {
+    await runLeaveFlow();
+    await actions.newSession();
+  }, [actions, runLeaveFlow]);
+
+  const openSessions = useCallback(async (): Promise<void> => {
+    const list = actions.listSessions();
+    if (list.length === 0) {
+      store.dispatch({
+        type: "event",
+        e: { t: "notice", text: "No saved sessions yet.", tone: "info" },
+      });
+      return;
+    }
+    const picked = await askModal(store, {
+      title: "Switch session",
+      options: sessionOptions(list),
+      escResolvesTo: null,
+      accent: "info",
+      hint: "↑↓ select · enter choose · esc cancel",
+    });
+    if (picked === null) return;
+    const target = list[picked];
+    if (!target) return;
+    if (target.current) {
+      store.dispatch({
+        type: "event",
+        e: { t: "notice", text: "Already on this session.", tone: "info" },
+      });
+      return;
+    }
+    await runLeaveFlow();
+    await actions.switchSession(target.key);
+  }, [actions, runLeaveFlow, store]);
+
+  const openDelete = useCallback(async (): Promise<void> => {
+    const list = actions.listSessions();
+    if (list.length === 0) {
+      store.dispatch({
+        type: "event",
+        e: { t: "notice", text: "No saved sessions yet.", tone: "info" },
+      });
+      return;
+    }
+    const picked = await askModal(store, {
+      title: "Delete session",
+      options: sessionOptions(list),
+      escResolvesTo: null,
+      accent: "warn",
+      hint: "↑↓ select · enter choose · esc cancel",
+    });
+    if (picked === null) return;
+    const target = list[picked];
+    if (!target) return;
+    const confirm = await askModal(store, {
+      title: `Delete "${target.title}"?`,
+      body: ["This cannot be undone."],
+      options: [{ label: "Yes, delete" }, { label: "No" }],
+      escResolvesTo: 1,
+      selectedIndex: 1, // destructive: default to No
+      accent: "warn",
+      hint: "↑↓ select · enter choose · esc cancel",
+    });
+    if (confirm !== 0) return;
+    await actions.deleteSession(target.key);
+  }, [actions, store]);
+
+  const openModelPicker = useCallback(async (): Promise<void> => {
+    const providers = actions.listProviders();
+    if (providers.length === 0) {
+      store.dispatch({
+        type: "event",
+        e: {
+          t: "notice",
+          text: "No models configured. Add them under providers.<name>.models in your config.json.",
+          tone: "info",
+        },
+      });
+      return;
+    }
+    const providerIndex = await askModal(store, {
+      title: "Select provider",
+      options: providers.map((p) => ({
+        label: p.label + (p.current ? "  (current)" : ""),
+        detail: `${p.modelCount} model${p.modelCount === 1 ? "" : "s"}`,
+      })),
+      escResolvesTo: null,
+      accent: "info",
+      hint: "↑↓ select · enter open · esc cancel",
+    });
+    if (providerIndex === null) return;
+    const provider = providers[providerIndex];
+    if (!provider) return;
+    const models = actions.listModels(provider.name);
+    if (models.length === 0) {
+      store.dispatch({
+        type: "event",
+        e: { t: "notice", text: `No models under ${provider.label}.`, tone: "info" },
+      });
+      return;
+    }
+    setModelPicker({ provider: provider.name, ids: models.map((m) => m.id) });
+    const modelIndex = await askModal(store, {
+      title: `Select model — ${provider.label}`,
+      options: models.map((m) => ({ label: m.id + (m.current ? "  (current)" : "") })),
+      escResolvesTo: null,
+      accent: "info",
+      hint: "↑↓ select · enter switch · esc cancel",
+    });
+    setModelPicker(null);
+    if (modelIndex === null) return;
+    const model = models[modelIndex];
+    if (!model) return;
+    const result = actions.setModel(provider.name, model.id);
+    if (result.ok) {
+      store.dispatch({ type: "set-model", model: `${provider.name}/${model.id}` });
+    } else if (result.error) {
+      store.dispatch({
+        type: "event",
+        e: { t: "notice", text: result.error, tone: "error" },
+      });
+    }
+  }, [actions, store]);
+
+  const stopTurn = useCallback((): void => {
+    if (!actions.stop()) {
+      store.dispatch({
+        type: "event",
+        e: { t: "notice", text: "No active task to stop.", tone: "info" },
+      });
+    }
+  }, [actions, store]);
+
+  /**
+   * Execute one submitted line: echo it, then either delegate (`submit`) or
+   * answer it in the TUI (help/status/usage, stop, settings, session flows).
+   */
+  const executeLine = useCallback(
     (line: string): void => {
       const text = line.trim();
       if (!text) return;
       const command = findCommand(text);
-      const isStop = command?.id === "stop";
-      // Until the message queue lands (M2) input is dropped while the agent
-      // works, except /stop — same as the legacy UI.
-      if (store.getState().live.busy && !isStop) return;
 
-      textareaRef.current?.setText("");
-      store.dispatch({ type: "set-draft", text: "" });
       actions.pushHistory(text);
       store.dispatch({ type: "push-history", line: text });
       store.dispatch({ type: "append-user", text });
@@ -139,40 +350,65 @@ export function App(props: TuiProps): ReactNode {
           store.dispatch({ type: "append-output", lines: usageLines(actions.usage()) });
           break;
         case "stop":
-          if (!actions.stop()) {
-            store.dispatch({
-              type: "event",
-              e: { t: "notice", text: "No active task to stop.", tone: "info" },
-            });
-          }
+          stopTurn();
           break;
         case "settings":
           actions.openSettings();
           props.onExit();
           break;
+        case "new":
+          void startNewSession();
+          break;
+        case "sessions":
+          void openSessions();
+          break;
+        case "delete":
+          void openDelete();
+          break;
+        case "model":
+          void openModelPicker();
+          break;
       }
     },
-    [actions, props, store],
+    [actions, openDelete, openModelPicker, openSessions, props, startNewSession, stopTurn, store],
   );
+
+  const clearComposer = useCallback((): void => {
+    textareaRef.current?.setText("");
+    store.dispatch({ type: "set-draft", text: "" });
+  }, [store]);
 
   const submitDraft = useCallback((): void => {
     store.flush();
-    submitLine(textareaRef.current?.plainText ?? "");
-  }, [store, submitLine]);
+    const text = (textareaRef.current?.plainText ?? "").trim();
+    if (!text) return;
+    const command = findCommand(text);
+    const current = store.getState();
+    // While the agent works, new messages (and non-stop commands) wait in the
+    // queue; /stop still goes through immediately.
+    if (current.live.busy && command?.id !== "stop") {
+      store.dispatch({ type: "enqueue", text });
+      clearComposer();
+      return;
+    }
+    clearComposer();
+    executeLine(text);
+  }, [clearComposer, executeLine, store]);
+
+  const choosePalette = useCallback(
+    (index: number): void => {
+      const items = filterPalette(store.getState().palette.query);
+      const item = items[index];
+      if (!item) return;
+      store.dispatch({ type: "palette-close" });
+      executeLine(item.command);
+    },
+    [executeLine, store],
+  );
 
   const handleDraft = useCallback(
     (text: string): void => {
       store.dispatch({ type: "set-draft", text });
-    },
-    [store],
-  );
-
-  const closeModal = useCallback(
-    (index: number | null): void => {
-      const pending = store.getState().modal;
-      if (!pending) return;
-      store.dispatch({ type: "close-modal" });
-      pending.resolve(index);
     },
     [store],
   );
@@ -182,11 +418,12 @@ export function App(props: TuiProps): ReactNode {
     quittingRef.current = true;
     store.flush();
     try {
-      await props.onBeforeExit();
+      // Summarize-on-leave runs while the UI is still alive.
+      await runLeaveFlow();
     } finally {
       props.onExit();
     }
-  }, [props, store]);
+  }, [props, runLeaveFlow, store]);
 
   const syncFollow = useCallback((): void => {
     setTimeout(() => {
@@ -239,6 +476,24 @@ export function App(props: TuiProps): ReactNode {
     [replaceDraft, store],
   );
 
+  // Drain the queue once the turn ends and no overlay is in the way.
+  useEffect(() => {
+    if (state.live.busy || state.modal || state.permission || state.palette.open) return;
+    if (state.queue.length === 0) return;
+    const next = state.queue[0];
+    if (next === undefined) return;
+    store.dispatch({ type: "shift-queue" });
+    executeLine(next);
+  }, [
+    state.live.busy,
+    state.modal,
+    state.permission,
+    state.palette.open,
+    state.queue,
+    executeLine,
+    store,
+  ]);
+
   useKeyboard((key: KeyEvent) => {
     const current = store.getState();
 
@@ -250,11 +505,11 @@ export function App(props: TuiProps): ReactNode {
       } else if (key.name === "down") {
         store.dispatch({ type: "set-modal-index", index: current.modalIndex + 1 });
       } else if (key.name === "return" || key.name === "kpenter") {
-        closeModal(current.modalIndex);
+        answerModal(store, current.modalIndex);
       } else if (key.name === "escape") {
-        closeModal(spec.escResolvesTo);
+        answerModal(store, spec.escResolvesTo);
       } else if (key.ctrl && key.name === "c") {
-        closeModal(spec.escResolvesTo);
+        answerModal(store, spec.escResolvesTo);
         void quit();
       } else {
         return;
@@ -266,6 +521,7 @@ export function App(props: TuiProps): ReactNode {
     if (quittingRef.current) return;
 
     if (key.ctrl && key.name === "c") {
+      if (current.permission) answerPermission(store, "no");
       const now = Date.now();
       if (current.quitArmedUntil > now) {
         void quit();
@@ -276,11 +532,95 @@ export function App(props: TuiProps): ReactNode {
       return;
     }
 
+    // Command palette: typing goes to its own input.
+    if (current.palette.open) {
+      const items = filterPalette(current.palette.query);
+      const last = Math.max(0, items.length - 1);
+      if (key.name === "escape" || (key.ctrl && key.name === "p")) {
+        store.dispatch({ type: "palette-close" });
+      } else if (key.name === "up" || key.name === "down") {
+        const next = current.palette.index + (key.name === "up" ? -1 : 1);
+        store.dispatch({ type: "palette-index", index: Math.min(last, Math.max(0, next)) });
+      } else if (key.name === "return" || key.name === "kpenter") {
+        choosePalette(Math.min(current.palette.index, last));
+      } else {
+        return;
+      }
+      key.preventDefault();
+      return;
+    }
+
+    if (current.permission) {
+      if (key.name === "up") {
+        setPermissionIndex((i) => (i - 1 + PERMISSION_OPTION_COUNT) % PERMISSION_OPTION_COUNT);
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "down") {
+        setPermissionIndex((i) => (i + 1) % PERMISSION_OPTION_COUNT);
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "escape") {
+        answerPermission(store, "no");
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "return" || key.name === "kpenter") {
+        // A held Enter must not approve the prompt by accident.
+        if (Date.now() - current.permissionAt < PERMISSION_ENTER_GUARD_MS) {
+          key.preventDefault();
+          return;
+        }
+        const option = PERMISSION_DECISIONS[permissionIndex];
+        if (option) answerPermission(store, option.decision);
+        key.preventDefault();
+        return;
+      }
+      // Other keys keep flowing to the composer.
+    }
+
+    // Hotkeys (plain Ctrl+letter, no modifiers beyond Ctrl).
+    if (key.ctrl && !key.meta && !key.shift) {
+      if (key.name === "p") {
+        store.dispatch({ type: "palette-open" });
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "n") {
+        if (!current.live.busy) void startNewSession();
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "o") {
+        if (!current.live.busy) void openSessions();
+        key.preventDefault();
+        return;
+      }
+      if (key.name === ",") {
+        actions.openSettings();
+        props.onExit();
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "x") {
+        store.dispatch({ type: "drop-queued" });
+        key.preventDefault();
+        return;
+      }
+    }
+
     const open = suggestionsFor(current);
 
     if (key.name === "escape") {
       if (open.length > 0) {
         store.dispatch({ type: "dismiss-ac", forText: current.draft });
+        key.preventDefault();
+        return;
+      }
+      const newest = current.toasts[current.toasts.length - 1];
+      if (newest) {
+        store.dispatch({ type: "dismiss-toast", id: newest.id });
         key.preventDefault();
         return;
       }
@@ -311,7 +651,8 @@ export function App(props: TuiProps): ReactNode {
           if (key.name === "tab") {
             replaceDraft(`${picked.slash} `);
           } else {
-            submitLine(picked.slash);
+            clearComposer();
+            executeLine(picked.slash);
           }
         }
         key.preventDefault();
@@ -352,15 +693,28 @@ export function App(props: TuiProps): ReactNode {
     }
   });
 
-  const hints = modal
-    ? parseHint(modal.spec.hint)
-    : acOpen
-      ? AUTOCOMPLETE_HINTS
-      : state.quitArmedUntil > Date.now()
-        ? QUIT_ARMED_HINTS
-        : busy
-          ? BUSY_HINTS
-          : CHAT_HINTS;
+  const hints = permission
+    ? PERMISSION_HINTS
+    : modal
+      ? parseHint(modal.spec.hint)
+      : state.palette.open
+        ? PALETTE_HINTS
+        : acOpen
+          ? AUTOCOMPLETE_HINTS
+          : state.quitArmedUntil > Date.now()
+            ? QUIT_ARMED_HINTS
+            : busy
+              ? state.queue.length > 0
+                ? [...BUSY_HINTS, QUEUE_HINT]
+                : BUSY_HINTS
+              : CHAT_HINTS;
+
+  const paletteItems = filterPalette(state.palette.query);
+  const paletteIndex = Math.min(state.palette.index, Math.max(0, paletteItems.length - 1));
+  const modelPreview =
+    modelPicker && modal
+      ? `Model: ${modelPicker.provider}/${modelPicker.ids[state.modalIndex] ?? ""}`
+      : undefined;
 
   if (tooSmall) {
     return (
@@ -368,7 +722,7 @@ export function App(props: TuiProps): ReactNode {
         <TooSmall width={width} height={height} />
         <Composer
           textareaRef={textareaRef}
-          model={props.model}
+          model={state.model}
           focused
           onSubmit={submitDraft}
           onDraft={handleDraft}
@@ -382,23 +736,81 @@ export function App(props: TuiProps): ReactNode {
     <box width="100%" height="100%" flexDirection="column" backgroundColor={palette.background}>
       <Header view={VIEW_NAME} workspace={props.workspace} busySince={state.busySince} />
       {empty ? (
-        <StartView version={props.version} model={props.model} rows={height} />
+        <StartView version={props.version} model={state.model} rows={height} />
       ) : (
         <Transcript store={store} scrollRef={scrollRef} dimmed={modal !== null} />
       )}
-      {modal ? <Modal spec={modal.spec} index={state.modalIndex} /> : null}
-      {!modal && acOpen ? <Autocomplete items={suggestions} index={state.acIndex} /> : null}
-      {modal ? null : (
+      {!state.follow && !empty ? <NewMessagesHint onJump={scrollToBottom} /> : null}
+      {permission ? (
+        <PermissionCard
+          prompt={permission}
+          index={permissionIndex}
+          onChoose={(decision) => answerPermission(store, decision)}
+        />
+      ) : null}
+      {modal ? (
+        <box
+          position="absolute"
+          left={0}
+          top={0}
+          width="100%"
+          height="100%"
+          onMouseDown={(event: OtuiMouseEvent) => {
+            event.stopPropagation();
+            answerModal(store, modal.spec.escResolvesTo);
+          }}
+        />
+      ) : null}
+      {modal ? (
+        <Modal
+          spec={modal.spec}
+          index={state.modalIndex}
+          onPick={(index) => answerModal(store, index)}
+          onStep={(delta) =>
+            store.dispatch({ type: "set-modal-index", index: state.modalIndex + delta })
+          }
+          preview={modelPreview}
+        />
+      ) : null}
+      {!modal && state.palette.open ? (
+        <PaletteModal
+          items={paletteItems}
+          index={paletteIndex}
+          query={state.palette.query}
+          onQuery={(query) => store.dispatch({ type: "palette-query", query })}
+          onPick={(index) => choosePalette(index)}
+        />
+      ) : null}
+      {!modal && !state.palette.open && acOpen ? (
+        <Autocomplete
+          items={suggestions}
+          index={state.acIndex}
+          onPick={(index) => {
+            const picked = suggestions[index];
+            if (picked) replaceDraft(`${picked.slash} `);
+          }}
+        />
+      ) : null}
+      {heavyOverlay ? null : (
         <Composer
           textareaRef={textareaRef}
-          model={props.model}
+          model={state.model}
           focused
           onSubmit={submitDraft}
           onDraft={handleDraft}
           draft={state.draft}
+          queued={state.queue.length}
+          onModelClick={() => {
+            if (!busy) void openModelPicker();
+          }}
         />
       )}
       <StatusBar hints={hints} />
+      <Toasts
+        toasts={state.toasts}
+        width={width}
+        onDismiss={(id) => store.dispatch({ type: "dismiss-toast", id })}
+      />
     </box>
   );
 }

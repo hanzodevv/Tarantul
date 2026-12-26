@@ -5,14 +5,17 @@
  *   bun run src/cli/tui/fixture.tsx                     # start screen
  *   FIXTURE_MODE=chat bun run src/cli/tui/fixture.tsx   # pre-seeded transcript
  *
- * Keys work as in the real app; commands that main.ts still owns
- * (`/new`, `/sessions`, `/delete`, `/model`, plus a fake `/permission`) answer
- * with their own overlays, and any plain message plays a scripted turn: one ok
- * tool, streamed markdown, then a failing tool. Ctrl+C stops the turn.
+ * Every flow works as in the real app: `/new`, `/sessions`, `/delete` and
+ * `/model` (also Ctrl+N / Ctrl+O / the model name) drive the TUI's own
+ * overlays through the fixture actions; `/permission` and `/permission-write`
+ * show the inline permission card (the latter with a file diff); any plain
+ * message plays a scripted turn with tools, streamed markdown and a failure.
+ * While a turn runs, messages queue up and drain afterwards; Ctrl+C stops it.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
 import type { TuiActions } from "./actions.js";
 import { mountTui } from "./run.js";
-import { type SelectorSpec, UiBridge } from "./types.js";
+import { UiBridge } from "./types.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -98,115 +101,106 @@ async function playTurn(bridge: UiBridge): Promise<void> {
   bridge.emitEvent({ t: "busy", value: false });
 }
 
-function pick(bridge: UiBridge, spec: SelectorSpec): Promise<number | null> {
-  return new Promise((resolve) => bridge.emitEvent({ t: "select", spec, resolve }));
+interface FixtureSession {
+  key: string;
+  title: string;
+  detail: string;
 }
 
-const SESSIONS = [
-  { label: "tarantul-engine design", detail: "2h ago" },
-  { label: "verter TUI", detail: "yesterday" },
-  { label: "новый чат", detail: "3d ago" },
+const PROVIDERS = [
+  { name: "anthropic", label: "Anthropic", modelCount: 2 },
+  { name: "openai", label: "OpenAI", modelCount: 3 },
+  { name: "ollama", label: "Ollama", modelCount: 1 },
 ];
 
-const PROVIDERS = [
-  { label: "Anthropic (current)", detail: "2 models" },
-  { label: "OpenAI", detail: "3 models" },
-  { label: "Ollama", detail: "1 model" },
-];
+const MODELS: Record<string, string[]> = {
+  anthropic: ["claude-sonnet", "claude-haiku"],
+  openai: ["gpt-5", "gpt-5-mini", "o4-mini"],
+  ollama: ["llama3.2"],
+};
+
+const DEMO_FILE = "/tmp/tarantul-tui-fixture/notes.md";
+const DEMO_CONTENT = [
+  "# Notes",
+  "",
+  "memory that sticks: hybrid search over the knowledge graph.",
+  "- old line",
+  "keep this line",
+].join("\n");
 
 async function main(): Promise<void> {
   const bridge = new UiBridge();
   const mode = process.env["FIXTURE_MODE"] ?? "start";
   let busy = false;
+  let pendingSummary = false;
+  let currentKey = "cli:demo-1";
+  let currentProvider = "anthropic";
+  let currentModel = "claude-sonnet";
+  let sessions: FixtureSession[] = [
+    { key: "cli:demo-1", title: "tarantul-engine design", detail: "2h ago" },
+    { key: "cli:demo-2", title: "verter TUI", detail: "yesterday" },
+    { key: "cli:demo-3", title: "новый чат", detail: "3d ago" },
+  ];
+
+  // A real file so the write_file permission demo can show a diff.
+  try {
+    mkdirSync("/tmp/tarantul-tui-fixture", { recursive: true });
+    writeFileSync(DEMO_FILE, DEMO_CONTENT, "utf8");
+  } catch {
+    // best effort only
+  }
 
   const actions: TuiActions = {
     submit: async (line) => {
       const cmd = line.trim();
-      if (cmd === "/new") {
-        bridge.emitEvent({ t: "clear" });
-        bridge.emitEvent({ t: "notice", text: "Already a fresh session.", tone: "info" });
-        return;
-      }
-      if (cmd === "/sessions") {
-        const idx = await pick(bridge, {
-          title: "Switch session",
-          options: SESSIONS,
-          escResolvesTo: null,
-          accent: "info",
-          hint: "↑↓ select · enter choose · esc cancel",
-        });
-        const picked = SESSIONS[idx ?? -1];
-        if (picked)
-          bridge.emitEvent({ t: "notice", text: `Resumed: ${picked.label}`, tone: "info" });
-        return;
-      }
-      if (cmd === "/delete") {
-        const idx = await pick(bridge, {
-          title: "Delete session",
-          options: SESSIONS,
-          escResolvesTo: null,
-          accent: "warn",
-          hint: "↑↓ select · enter choose · esc cancel",
-        });
-        const picked = SESSIONS[idx ?? -1];
-        if (!picked) return;
-        const confirm = await pick(bridge, {
-          title: `Delete "${picked.label}"?`,
-          body: ["This cannot be undone."],
-          options: [{ label: "Yes, delete" }, { label: "No" }],
-          escResolvesTo: 1,
-          selectedIndex: 1,
-          accent: "warn",
-          hint: "↑↓ select · enter choose · esc cancel",
-        });
-        if (confirm === 0) {
-          bridge.emitEvent({ t: "notice", text: `Deleted "${picked.label}".`, tone: "info" });
-        }
-        return;
-      }
-      if (cmd === "/model") {
-        const provider = await pick(bridge, {
-          title: "Select provider",
-          options: PROVIDERS,
-          escResolvesTo: null,
-          accent: "info",
-          hint: "↑↓ select · enter open · esc cancel",
-        });
-        if (provider === null) return;
-        const name = PROVIDERS[provider]?.label.replace(" (current)", "") ?? "";
-        const model = await pick(bridge, {
-          title: `Select model — ${name}`,
-          options: [
-            { label: "claude-sonnet (current)" },
-            { label: "claude-haiku" },
-            ...(provider === 1 ? [{ label: "gpt-5" }] : []),
-          ],
-          escResolvesTo: null,
-          accent: "info",
-          hint: "↑↓ select · enter switch · esc cancel",
-        });
-        if (model !== null) {
-          bridge.emitEvent({ t: "notice", text: "Model: anthropic/claude-haiku", tone: "info" });
-        }
-        return;
-      }
       if (cmd === "/permission") {
-        const idx = await pick(bridge, {
-          title: "🔐 Shell command needs approval",
-          body: ["exec: bun test"],
-          options: [
-            { label: "Yes" },
-            { label: "Yes, and don't ask again this session" },
-            { label: "No" },
-          ],
-          escResolvesTo: 2,
-          accent: "warn",
-          hint: "↑↓ select · enter confirm · esc deny",
-        });
+        const decision = await new Promise<"yes" | "always" | "no">((resolve) =>
+          bridge.emitEvent({
+            t: "permission",
+            prompt: {
+              tool: "exec",
+              action: "bun test",
+              reason: "Shell command needs approval",
+              args: { command: "bun test" },
+              resolve,
+            },
+          }),
+        );
         bridge.emitEvent({
           t: "notice",
-          text: idx === 0 || idx === 1 ? "Approved." : "Denied.",
+          text: decision === "no" ? "Denied." : "Approved.",
           tone: "info",
+        });
+        return;
+      }
+      if (cmd === "/permission-write") {
+        const decision = await new Promise<"yes" | "always" | "no">((resolve) =>
+          bridge.emitEvent({
+            t: "permission",
+            prompt: {
+              tool: "write_file",
+              action: DEMO_FILE,
+              reason: "Path is outside the workspace",
+              args: {
+                path: DEMO_FILE,
+                content: DEMO_CONTENT.replace("- old line", "- new line\n+ added line"),
+              },
+              resolve,
+            },
+          }),
+        );
+        bridge.emitEvent({
+          t: "notice",
+          text: decision === "no" ? "Denied." : "Approved.",
+          tone: "info",
+        });
+        return;
+      }
+      if (cmd === "/boom") {
+        bridge.emitEvent({
+          t: "notice",
+          text: "web_fetch timed out. Press r to retry.",
+          tone: "error",
         });
         return;
       }
@@ -218,6 +212,7 @@ async function main(): Promise<void> {
       busy = true;
       await playTurn(bridge);
       busy = false;
+      pendingSummary = true;
     },
     stop: () => {
       if (!busy) return false;
@@ -228,14 +223,14 @@ async function main(): Promise<void> {
     pushHistory: () => {},
     status: () => ({
       version: "0.0.1",
-      model: "anthropic/claude-sonnet",
+      model: `${currentProvider}/${currentModel}`,
       uptimeMs: 252_000,
       contextWindow: "default",
       sessionMessages: 8,
     }),
     usage: () => ({
       calls: 3,
-      lastModel: "anthropic/claude-sonnet",
+      lastModel: `${currentProvider}/${currentModel}`,
       promptTokens: 12_480,
       completionTokens: 1_206,
       totalTokens: 13_686,
@@ -246,6 +241,67 @@ async function main(): Promise<void> {
         text: "[fixture] /settings is answered by main.ts in the real app",
         tone: "info",
       });
+    },
+    hasPendingSummary: () => pendingSummary,
+    summarizeSession: async () => {
+      bridge.emitEvent({ t: "busy", value: true, label: "Summarizing session…" });
+      await sleep(600);
+      bridge.emitEvent({ t: "busy", value: false });
+      pendingSummary = false;
+      bridge.emitEvent({ t: "notice", text: "Summary saved to memory.", tone: "info" });
+    },
+    skipSummary: async () => {
+      pendingSummary = false;
+    },
+    newSession: async () => {
+      currentKey = `cli:demo-${sessions.length + 1}`;
+      pendingSummary = false;
+      bridge.emitEvent({ t: "clear" });
+      bridge.emitEvent({ t: "notice", text: "New session started.", tone: "info" });
+    },
+    listSessions: () =>
+      sessions.map((s) => ({
+        key: s.key,
+        title: s.title,
+        detail: s.detail,
+        current: s.key === currentKey,
+      })),
+    switchSession: async (key) => {
+      const target = sessions.find((s) => s.key === key);
+      if (!target) return;
+      currentKey = key;
+      pendingSummary = false;
+      bridge.emitEvent({ t: "clear" });
+      bridge.emitEvent({ t: "replay", entries: [{ role: "user", text: target.title }] });
+      bridge.emitEvent({ t: "notice", text: `Resumed: ${target.title}`, tone: "info" });
+    },
+    deleteSession: async (key) => {
+      const target = sessions.find((s) => s.key === key);
+      if (!target) return;
+      sessions = sessions.filter((s) => s.key !== key);
+      if (key === currentKey) {
+        currentKey = `cli:demo-${sessions.length + 10}`;
+        bridge.emitEvent({ t: "clear" });
+        bridge.emitEvent({
+          t: "notice",
+          text: `Deleted "${target.title}". Started a new session.`,
+          tone: "info",
+        });
+      } else {
+        bridge.emitEvent({ t: "notice", text: `Deleted "${target.title}".`, tone: "info" });
+      }
+    },
+    listProviders: () => PROVIDERS.map((p) => ({ ...p, current: p.name === currentProvider })),
+    listModels: (provider) =>
+      (MODELS[provider] ?? []).map((id) => ({
+        id,
+        current: provider === currentProvider && id === currentModel,
+      })),
+    setModel: (provider, modelId) => {
+      currentProvider = provider;
+      currentModel = modelId;
+      bridge.emitEvent({ t: "notice", text: `Model: ${provider}/${modelId}`, tone: "info" });
+      return { ok: true };
     },
   };
 
@@ -258,11 +314,10 @@ async function main(): Promise<void> {
     bridge,
     actions,
     version: "0.0.1",
-    model: "anthropic/claude-sonnet",
+    model: `${currentProvider}/${currentModel}`,
     workspace: "~/.tarantul/workspace",
     initialTranscript: mode === "chat" ? chatSeed : [],
     history: ["привет", "/status", "сделай сводку по заметкам"],
-    onBeforeExit: async () => {},
   });
 
   await app.waitUntilExit();

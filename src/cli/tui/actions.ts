@@ -18,14 +18,36 @@ export interface UsageInfo {
   totalTokens: number;
 }
 
+/** One row of the "Switch session" / "Delete session" overlay. */
+export interface SessionChoice {
+  key: string;
+  title: string;
+  /** Relative timestamp, e.g. "2h ago". */
+  detail: string;
+  current: boolean;
+}
+
+/** One row of the "Select provider" overlay. */
+export interface ProviderChoice {
+  name: string;
+  label: string;
+  modelCount: number;
+  current: boolean;
+}
+
+/** One row of the "Select model" overlay. */
+export interface ModelChoice {
+  id: string;
+  current: boolean;
+}
+
 /**
  * Imperative surface main.ts hands to the TUI. The TUI owns the screen and
- * calls back for anything that needs the agent, the session store or the
- * provider; main.ts keeps running turns, persisting sessions and rebuilding
- * providers.
+ * every prompt; main.ts keeps running turns, persisting sessions, the session
+ * store, memory consolidation and provider rebuilds.
  */
 export interface TuiActions {
-  /** Runs one submitted line: a chat turn or a command main.ts still owns. */
+  /** Runs one chat line or an unknown slash command on the imperative side. */
   submit(line: string): Promise<void>;
   /** Aborts the in-flight turn. Returns false when nothing is running. */
   stop(): boolean;
@@ -37,4 +59,22 @@ export interface TuiActions {
   usage(): UsageInfo;
   /** Leaves the TUI and opens the settings menu (legacy path until M3). */
   openSettings(): void;
+
+  /** True when the current session has unconsolidated turns worth summarizing. */
+  hasPendingSummary(): boolean;
+  /** Consolidate the pending turns into memory, title and persist the session. */
+  summarizeSession(): Promise<void>;
+  /** Skip consolidation: only the fallback title and save. */
+  skipSummary(): Promise<void>;
+  /** Start a fresh session; the leave flow already ran. */
+  newSession(): Promise<void>;
+  listSessions(): SessionChoice[];
+  /** Switch to a saved session; the leave flow already ran. */
+  switchSession(key: string): Promise<void>;
+  /** Delete a saved session; the confirmation already happened. */
+  deleteSession(key: string): Promise<void>;
+  listProviders(): ProviderChoice[];
+  listModels(provider: string): ModelChoice[];
+  /** Persist the new active model (rebuilds provider/runner). */
+  setModel(provider: string, modelId: string): { ok: boolean; error?: string };
 }

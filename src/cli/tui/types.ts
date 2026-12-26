@@ -27,6 +27,16 @@ export interface RunningTool {
 /** User's answer to a permission prompt. Emitted at the main.ts call site. */
 export type PermDecision = "yes" | "no" | "always";
 
+/** A guard-blocked action waiting for the user's answer. */
+export interface PermissionPrompt {
+  tool: string;
+  action: string;
+  reason: string;
+  /** Raw tool arguments when the guard site had them (diff for write_file/edit_file). */
+  args?: Record<string, unknown>;
+  resolve: (decision: PermDecision) => void;
+}
+
 /** One selectable row in a {@link SelectorSpec} overlay. */
 export interface SelectOption {
   label: string;
@@ -69,6 +79,7 @@ export type UiEvent =
   | { t: "notice"; text: string; tone: "info" | "error" }
   | { t: "busy"; value: boolean; label?: string }
   | { t: "select"; spec: SelectorSpec; resolve: (index: number | null) => void }
+  | { t: "permission"; prompt: PermissionPrompt }
   | { t: "replay"; entries: ReplayEntry[] }
   | { t: "clear" };
 

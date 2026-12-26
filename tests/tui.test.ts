@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { RGBA } from "@opentui/core";
 import { COMMANDS, filterCommands, findCommand } from "../src/cli/tui/commands.js";
+import { buildPermissionDiff, diffLines } from "../src/cli/tui/diff.js";
 import {
   formatUptime,
   helpLines,
@@ -17,7 +18,14 @@ import {
   parseHint,
 } from "../src/cli/tui/keymap.js";
 import { inlineSpans, parseMarkdown, stripEmoji } from "../src/cli/tui/markdown.js";
-import { createInitialState, createTuiStore, tuiReduce } from "../src/cli/tui/store.js";
+import { PALETTE_ITEMS, filterPalette, fuzzyScore } from "../src/cli/tui/palette.js";
+import {
+  answerPermission,
+  askModal,
+  createInitialState,
+  createTuiStore,
+  tuiReduce,
+} from "../src/cli/tui/store.js";
 import { createPalette, detectColorDepth, tokens } from "../src/cli/tui/theme.js";
 import type { SelectorSpec } from "../src/cli/tui/types.js";
 
@@ -125,9 +133,9 @@ describe("commands", () => {
     ]);
   });
 
-  it("marks only TUI-answered commands as local", () => {
-    const local = COMMANDS.filter((c) => c.local).map((c) => c.id);
-    expect(local).toEqual(["status", "usage", "settings", "stop", "help"]);
+  it("marks every command as TUI-answered", () => {
+    // From M2 the TUI owns every prompt, including sessions/delete/model.
+    expect(COMMANDS.every((c) => c.local)).toBe(true);
   });
 
   it("finds commands by slash or alias", () => {
@@ -416,5 +424,190 @@ describe("store", () => {
     expect(store.getState().transcript.items).toHaveLength(0);
     expect(store.getState().follow).toBe(true);
     store.dispose();
+  });
+});
+
+describe("diff", () => {
+  it("diffs lines with context around the change", () => {
+    const lines = diffLines("a\nb\nc", "a\nB\nc");
+    expect(lines.map((l) => `${l.kind}:${l.text}`)).toEqual(["ctx:a", "del:b", "add:B", "ctx:c"]);
+  });
+
+  it("treats an empty old text as all additions", () => {
+    expect(diffLines("", "x\ny").map((l) => `${l.kind}:${l.text}`)).toEqual(["add:x", "add:y"]);
+  });
+
+  it("builds a write_file diff against the existing file", () => {
+    const diff = buildPermissionDiff("write_file", { content: "a\nB\nc" }, () => "a\nb\nc", "/x");
+    expect(diff?.lines.map((l) => `${l.kind}:${l.text}`)).toEqual([
+      "ctx:a",
+      "del:b",
+      "add:B",
+      "ctx:c",
+    ]);
+    expect(diff?.hidden).toBe(0);
+    const fresh = buildPermissionDiff("write_file", { content: "new" }, () => null, "/x");
+    expect(fresh?.lines).toEqual([{ kind: "add", text: "new" }]);
+  });
+
+  it("applies an edit_file change before diffing", () => {
+    const diff = buildPermissionDiff(
+      "edit_file",
+      { old_text: "b", new_text: "B" },
+      () => "a\nb\nc",
+      "/x",
+    );
+    expect(diff?.lines.map((l) => `${l.kind}:${l.text}`)).toEqual([
+      "ctx:a",
+      "del:b",
+      "add:B",
+      "ctx:c",
+    ]);
+  });
+
+  it("falls back to the snippet diff when the file cannot be read", () => {
+    const diff = buildPermissionDiff(
+      "edit_file",
+      { old_text: "old", new_text: "new" },
+      () => null,
+      "/x",
+    );
+    expect(diff?.lines.map((l) => `${l.kind}:${l.text}`)).toEqual(["del:old", "add:new"]);
+  });
+
+  it("is null for tools without a file diff", () => {
+    expect(buildPermissionDiff("exec", { command: "ls" }, () => null, "/x")).toBeNull();
+    expect(buildPermissionDiff("write_file", undefined, () => null, "/x")).toBeNull();
+  });
+});
+
+describe("palette", () => {
+  it("fuzzy matches subsequences and rejects misses", () => {
+    expect(fuzzyScore("ss", "Switch session")).not.toBeNull();
+    expect(fuzzyScore("sw", "Switch session")).not.toBeNull();
+    expect(fuzzyScore("zzz", "Switch session")).toBeNull();
+    expect(fuzzyScore("", "x")).toBe(0);
+  });
+
+  it("keeps registry order for an empty query and ranks prefix matches first", () => {
+    expect(filterPalette("").map((i) => i.id)).toEqual(PALETTE_ITEMS.map((i) => i.id));
+    expect(filterPalette("sw")[0]?.id).toBe("sessions");
+    expect(filterPalette("model")[0]?.id).toBe("model");
+    expect(filterPalette("zzzz")).toEqual([]);
+  });
+
+  it("exposes the design's hotkeys", () => {
+    expect(PALETTE_ITEMS.find((i) => i.id === "sessions")?.shortcut).toBe("ctrl+o");
+    expect(PALETTE_ITEMS.find((i) => i.id === "new")?.shortcut).toBe("ctrl+n");
+  });
+});
+
+describe("store (M2)", () => {
+  it("queues a second modal until the current one closes", () => {
+    let s = createInitialState({ entries: [], history: [] });
+    const resolved: number[] = [];
+    s = tuiReduce(s, {
+      type: "open-modal",
+      spec: SELECTOR,
+      resolve: (i) => {
+        resolved.push(i ?? -1);
+      },
+    });
+    s = tuiReduce(s, {
+      type: "open-modal",
+      spec: { ...SELECTOR, title: "Second" },
+      resolve: (i) => {
+        resolved.push(i ?? -1);
+      },
+    });
+    expect(s.modal?.spec.title).toBe("Pick");
+    expect(s.modalQueue).toHaveLength(1);
+    s = tuiReduce(s, { type: "close-modal" });
+    expect(s.modal?.spec.title).toBe("Second");
+    expect(s.modalQueue).toHaveLength(0);
+  });
+
+  it("permission events open the inline prompt and resolve exactly once", () => {
+    const store = createTuiStore({ entries: [], history: [] });
+    let answer: string | undefined;
+    store.pushEvent({
+      t: "permission",
+      prompt: {
+        tool: "exec",
+        action: "bun test",
+        reason: "r",
+        resolve: (decision) => {
+          answer = decision;
+        },
+      },
+    });
+    const s = store.getState();
+    expect(s.permission?.tool).toBe("exec");
+    expect(s.permissionAt).toBeGreaterThan(0);
+    answerPermission(store, "always");
+    expect(answer).toBe("always");
+    expect(store.getState().permission).toBeNull();
+    store.dispose();
+  });
+
+  it("dispose answers a pending permission with no and a modal with null", async () => {
+    const store = createTuiStore({ entries: [], history: [] });
+    let decision: string | undefined;
+    let picked: number | null | undefined;
+    store.pushEvent({
+      t: "permission",
+      prompt: {
+        tool: "exec",
+        action: "x",
+        reason: "r",
+        resolve: (d) => {
+          decision = d;
+        },
+      },
+    });
+    void askModal(store, SELECTOR).then((i) => {
+      picked = i;
+    });
+    store.dispose();
+    await Promise.resolve();
+    expect(decision).toBe("no");
+    expect(picked).toBeNull();
+  });
+
+  it("error notices also raise a toast; at most three are kept", () => {
+    const store = createTuiStore({ entries: [], history: [] });
+    store.pushEvent({ t: "notice", text: "boom", tone: "error" });
+    const s1 = store.getState();
+    expect(s1.toasts).toHaveLength(1);
+    expect(s1.toasts[0]).toMatchObject({ text: "boom", tone: "error" });
+    expect(s1.transcript.items[0]).toMatchObject({ kind: "notice", tone: "error" });
+    for (let i = 0; i < 4; i++) store.dispatch({ type: "push-toast", text: `t${i}`, tone: "info" });
+    expect(store.getState().toasts).toHaveLength(3);
+    expect(store.getState().toasts[2]?.text).toBe("t3");
+    store.dispatch({ type: "dismiss-toast", id: store.getState().toasts[0]?.id ?? -1 });
+    expect(store.getState().toasts).toHaveLength(2);
+    store.dispose();
+  });
+
+  it("queue: enqueue, shift and drop-last", () => {
+    let s = createInitialState({ entries: [], history: [] });
+    s = tuiReduce(s, { type: "enqueue", text: "one" });
+    s = tuiReduce(s, { type: "enqueue", text: "two" });
+    expect(s.queue).toEqual(["one", "two"]);
+    s = tuiReduce(s, { type: "drop-queued" });
+    expect(s.queue).toEqual(["one"]);
+    s = tuiReduce(s, { type: "shift-queue" });
+    expect(s.queue).toEqual([]);
+    expect(tuiReduce(s, { type: "shift-queue" })).toBe(s);
+  });
+
+  it("palette state opens, filters and closes", () => {
+    let s = createInitialState({ entries: [], history: [] });
+    s = tuiReduce(s, { type: "palette-open" });
+    expect(s.palette).toEqual({ open: true, query: "", index: 0 });
+    s = tuiReduce(s, { type: "palette-index", index: 3 });
+    s = tuiReduce(s, { type: "palette-query", query: "sw" });
+    expect(s.palette).toEqual({ open: true, query: "sw", index: 0 });
+    expect(tuiReduce(s, { type: "palette-close" }).palette.open).toBe(false);
   });
 });
