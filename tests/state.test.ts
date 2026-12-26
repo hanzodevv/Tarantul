@@ -15,8 +15,8 @@ import {
   type LiveSlice,
   type TranscriptSlice,
   type UiSlice,
-} from "../src/cli/ink/state.js";
-import type { TranscriptItem, UiEvent } from "../src/cli/ink/types.js";
+} from "../src/cli/tui/state.js";
+import type { TranscriptItem, UiEvent } from "../src/cli/tui/types.js";
 
 describe("state reducer helpers", () => {
   describe("insertChar", () => {

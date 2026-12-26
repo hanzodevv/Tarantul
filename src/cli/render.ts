@@ -258,9 +258,9 @@ function inlineMarkdown(text: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Terminal output functions — used by non-interactive (one-shot/piped) runs.
-// The interactive REPL is an Ink app (see cli/ink/); Ink owns its own
-// rendering and reuses markdownToAnsi/toolCallLabel from this module.
+// Terminal output functions — used by non-interactive (one-shot/piped) runs
+// and the plain fallback when stdout is not a terminal. The interactive TUI
+// (cli/tui/) renders on its own and only reuses displayWidth/toolCallLabel.
 // ---------------------------------------------------------------------------
 
 /** Print an assistant response as an accent-bordered tinted panel (opencode-style). */

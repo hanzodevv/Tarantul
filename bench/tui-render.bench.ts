@@ -30,7 +30,7 @@ const terminal = new Bun.Terminal({
 });
 
 const proc = Bun.spawn(["bun", "run", "src/cli/tui/fixture.tsx"], {
-  cwd: import.meta.dir + "/..",
+  cwd: `${import.meta.dir}/..`,
   terminal,
   env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", FIXTURE_MODE: mode },
 });
@@ -69,7 +69,8 @@ for (let i = 0; i < 10; i++) {
 }
 
 const sorted = [...latencies].filter(Number.isFinite).sort((a, b) => a - b);
-const pick = (q: number): number => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? Number.NaN;
+const pick = (q: number): number =>
+  sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? Number.NaN;
 
 console.log(`mode: ${mode}`);
 console.log(`boot → first frame: ${bootMs.toFixed(0)} ms`);

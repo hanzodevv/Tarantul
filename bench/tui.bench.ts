@@ -8,11 +8,11 @@
  */
 
 import {
+  type LiveSlice,
+  type TranscriptSlice,
   applyUiEvent,
   initialLiveSlice,
   initialTranscriptSlice,
-  type LiveSlice,
-  type TranscriptSlice,
 } from "../src/cli/tui/state.ts";
 import type { UiEvent } from "../src/cli/tui/types.ts";
 
@@ -78,4 +78,6 @@ function benchTranscript(): void {
 console.log("TUI microbenchmark (no rendering — pure reducer + math)\n");
 benchStreaming();
 benchTranscript();
-console.log("\nDone. For keystroke latency in a real PTY: `bun run bench/tui-render.bench.ts [chat|perf]`.");
+console.log(
+  "\nDone. For keystroke latency in a real PTY: `bun run bench/tui-render.bench.ts [chat|perf]`.",
+);

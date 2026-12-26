@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { SystemPromptCache, buildMessages } from "../agent/context.js";
 import { AgentLoop } from "../agent/loop.js";
 import { buildMemoryService } from "../agent/memory-setup.js";
@@ -54,16 +55,13 @@ import {
   untitledLabel,
   writeActivePointer,
 } from "./chat-sessions.js";
-import { InkHook } from "./ink/InkHook.js";
-import { mountApp } from "./ink/run.js";
-import type { PermDecision, ReplayEntry, SelectOption, SelectorSpec } from "./ink/types.js";
-import { UiBridge } from "./ink/types.js";
-import { runOnboarding } from "./onboarding.js";
 import { ansi, printProgress, printResponse, styled } from "./render.js";
 import { CliHistory, readStdin } from "./repl.js";
-import { runSettingsMenu } from "./settings-menu.js";
+import { TuiHook } from "./tui/TuiHook.js";
 import type { ModelChoice, ProviderChoice, SessionChoice } from "./tui/actions.js";
 import { isTuiAvailable, mountTui } from "./tui/run.js";
+import type { PermDecision, ReplayEntry } from "./tui/types.js";
+import { UiBridge } from "./tui/types.js";
 import { runOnboardingTui } from "./tui/views/onboard.js";
 
 const LOGO = "🕷️";
@@ -131,11 +129,6 @@ function flagBool(args: ParsedArgs, ...names: string[]): boolean {
 // Config + provider bootstrap
 // ---------------------------------------------------------------------------
 
-/** OpenTUI is the default front end; `TARANTUL_TUI=ink` falls back to Ink. */
-function preferTui(): boolean {
-  return process.env["TARANTUL_TUI"] !== "ink" && isTuiAvailable();
-}
-
 function loadRuntimeConfig(configPath?: string, workspace?: string) {
   if (configPath) {
     const abs = resolve(configPath);
@@ -177,20 +170,13 @@ async function cmdOnboard(args: ParsedArgs): Promise<void> {
   // Interactive terminal → run the guided wizard (provider → key → model).
   // On an existing config we start from it so the user edits rather than resets.
   const interactive = process.stdin.isTTY && process.stdout.isTTY && !flagBool(args, "no-input");
-  if (interactive && preferTui()) {
+  if (interactive) {
     if (existsSync(cfgPath)) {
       console.log(styled(`Reconfiguring existing config at ${cfgPath}`, ansi.dim));
     }
     const base = existsSync(cfgPath) ? load(cfgPath) : load();
     if (ws) (base.agents.defaults as Record<string, unknown>)["workspace"] = ws;
     await runOnboardingTui({ configPath: cfgPath, baseConfig: base });
-  } else if (interactive) {
-    if (existsSync(cfgPath)) {
-      console.log(styled(`Reconfiguring existing config at ${cfgPath}`, ansi.dim));
-    }
-    const base = existsSync(cfgPath) ? load(cfgPath) : load();
-    if (ws) (base.agents.defaults as Record<string, unknown>)["workspace"] = ws;
-    await runOnboarding({ configPath: cfgPath, baseConfig: base });
   } else if (existsSync(cfgPath)) {
     console.log(styled(`Config already exists at ${cfgPath}`, ansi.yellow));
     const cfg = load(cfgPath);
@@ -477,22 +463,14 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     // Suppress pino output for clean CLI experience
     setLogLevel("silent");
   }
-  // The OpenTUI front end is the default; `TARANTUL_TUI=ink` keeps the legacy UI.
-  const useTui = preferTui();
-
   // First run: no config yet and an interactive terminal → guided setup wizard,
   // so the user isn't dropped into a chat with no provider/key configured.
-  // With the TUI the wizard is a view inside the app (the mount opens on the
-  // onboard screen); the legacy path runs its plain-terminal wizard first.
+  // The wizard is a view inside the TUI (the mount opens on the onboard screen).
   const cfgFile = configPath ? resolve(configPath) : getConfigPath();
   const firstRun = process.stdin.isTTY && process.stdout.isTTY && !existsSync(cfgFile);
-  if (firstRun && !useTui) {
-    if (configPath) setConfigPath(cfgFile);
-    await runOnboarding({ configPath: cfgFile, baseConfig: loadConfig(cfgFile) });
-  }
 
   let cfg: Config;
-  if (firstRun && useTui) {
+  if (firstRun) {
     // Defaults are written up front so a skipped wizard still leaves a usable file.
     cfg = loadConfig(cfgFile);
     setConfigPath(cfgFile);
@@ -613,7 +591,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   // -----------------------------------------------------------------------
   // Run one turn: build messages → run → return the final answer.
   // Used by one-shot (-m) and piped-input modes; the interactive REPL uses
-  // runTurnInk below instead, which streams into the Ink UI.
+  // runTurnTui below instead, which streams into the TUI.
   // -----------------------------------------------------------------------
   async function runTurn(userMessage: string): Promise<string | null> {
     memoryService?.setSessionKey(CLI_MEMORY_KEY);
@@ -685,23 +663,14 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   }
 
   // -----------------------------------------------------------------------
-  // Interactive REPL (Ink)
+  // Interactive REPL (OpenTUI)
   // -----------------------------------------------------------------------
-  // Dedicated keep-alive: Ink unref()s stdin when it disables raw mode on
-  // unmount, and `/settings`'s own raw-mode session (keyboard.ts) leaves it
-  // paused rather than restoring that ref — so between the `/settings`
-  // round-trip's unmount and the next mountApp() below, nothing holds the
-  // event loop open, and Node's `beforeExit` can tear down the freshly
-  // mounted Ink instance before its own effects get a chance to re-ref
-  // stdin (verified empirically; a plain stdin.ref() at either transition
-  // point isn't enough — this sidesteps the race instead of chasing it).
-  const keepAlive = setInterval(() => {}, 1 << 30);
   const cliHistory = new CliHistory(getCliHistoryPath());
   const wsDisplay = wsPath.replace(homedir(), "~");
   const startedAt = Date.now();
 
   // The in-flight turn's abort controller, if any — set for the duration of
-  // runTurnInk() below so a Ctrl-C (or other "stop") request has something to
+  // runTurnTui() below so a Ctrl-C (or other "stop") request has something to
   // cancel. stopCurrentTurn() is a no-op when nothing is running.
   let activeController: AbortController | null = null;
   function stopCurrentTurn(): boolean {
@@ -711,9 +680,9 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   }
 
   // Run one turn, streaming its lifecycle (assistant text, tool calls, notices)
-  // into the given bridge instead of returning a value — the Ink app maps
-  // these events to transcript state as they arrive.
-  async function runTurnInk(bridge: UiBridge, userMessage: string): Promise<void> {
+  // into the given bridge instead of returning a value — the TUI maps these
+  // events to transcript state as they arrive.
+  async function runTurnTui(bridge: UiBridge, userMessage: string): Promise<void> {
     bridge.emitEvent({ t: "busy", value: true });
     const controller = new AbortController();
     activeController = controller;
@@ -731,7 +700,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       });
 
       const active = resolveActiveModel(cfg);
-      const hook = new InkHook(bridge, cfg.agents.defaults.model);
+      const hook = new TuiHook(bridge, cfg.agents.defaults.model);
       const result = await runner.run({
         initialMessages: messages,
         tools,
@@ -780,13 +749,6 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       activeController = null;
       bridge.emitEvent({ t: "busy", value: false });
     }
-  }
-
-  // Ask the Ink app to show an arrow-key selector; resolves the chosen index
-  // (or null on cancel). The mount loop rebinds `bridge` each pass, so this is
-  // parameterized rather than closing over a single bridge.
-  function promptSelect(bridge: UiBridge, spec: SelectorSpec): Promise<number | null> {
-    return new Promise((res) => bridge.emitEvent({ t: "select", spec, resolve: res }));
   }
 
   // Last N user/assistant lines of a session, for resume-context replay.
@@ -863,27 +825,6 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     const session = sessions.getOrCreate(currentSessionId);
     if (!hasSummaryContent(session)) return;
     await finishLeave(session);
-  }
-
-  // Shared "leaving this chat" flow for the legacy Ink UI: prompt, then
-  // summarize or skip. The TUI shows the same prompt itself and calls the two
-  // branches above through TuiActions.
-  async function switchAway(bridge: UiBridge): Promise<void> {
-    const session = sessions.getOrCreate(currentSessionId);
-    if (!hasSummaryContent(session)) return;
-    const choice = await promptSelect(bridge, {
-      title: "Summarize this session to memory?",
-      options: [{ label: "Yes" }, { label: "No" }],
-      escResolvesTo: 1, // Esc = No
-      accent: "info",
-      hint: "↑↓ select · enter choose · esc no",
-    });
-    const notify = (label: string | null): void => {
-      if (label === null) bridge.emitEvent({ t: "busy", value: false });
-      else bridge.emitEvent({ t: "busy", value: true, label });
-    };
-    if (choice === 0) await summarizeCurrentSession(notify);
-    else await skipSummary();
   }
 
   function sessionChoices(): SessionChoice[] {
@@ -964,171 +905,10 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     }));
   }
 
-  // `/new` (legacy UI): summarize-away, then rotate to a fresh chat session.
-  async function cmdNewChat(bridge: UiBridge): Promise<void> {
-    const current = sessions.getOrCreate(currentSessionId);
-    if (current.messages.length === 0) {
-      bridge.emitEvent({ t: "notice", text: "Already a fresh session.", tone: "info" });
-      return;
-    }
-    await switchAway(bridge);
-    await doNewSession(bridge);
-  }
-
-  // `/sessions` (legacy UI): pick a saved CLI chat and switch to it.
-  async function cmdSessions(bridge: UiBridge): Promise<void> {
-    const list = sessionChoices();
-    if (list.length === 0) {
-      bridge.emitEvent({ t: "notice", text: "No saved sessions yet.", tone: "info" });
-      return;
-    }
-    const options: SelectOption[] = list.map((s) => {
-      const label = s.title + (s.current ? "  (current)" : "");
-      return s.detail ? { label, detail: s.detail } : { label };
-    });
-    const idx = await promptSelect(bridge, {
-      title: "Switch session",
-      options,
-      escResolvesTo: null, // Esc = cancel
-      accent: "info",
-      hint: "↑↓ select · enter choose · esc cancel",
-    });
-    if (idx === null) return;
-    const picked = list[idx];
-    if (!picked) return;
-    if (picked.current) {
-      bridge.emitEvent({ t: "notice", text: "Already on this session.", tone: "info" });
-      return;
-    }
-    await switchAway(bridge);
-    await doSwitchSession(bridge, picked.key);
-  }
-
-  // `/delete` (legacy UI): pick a saved CLI chat, confirm, then remove it.
-  async function cmdDeleteSession(bridge: UiBridge): Promise<void> {
-    const list = sessionChoices();
-    if (list.length === 0) {
-      bridge.emitEvent({ t: "notice", text: "No saved sessions yet.", tone: "info" });
-      return;
-    }
-    const options: SelectOption[] = list.map((s) => {
-      const label = s.title + (s.current ? "  (current)" : "");
-      return s.detail ? { label, detail: s.detail } : { label };
-    });
-    const idx = await promptSelect(bridge, {
-      title: "Delete session",
-      options,
-      escResolvesTo: null, // Esc = cancel
-      accent: "warn",
-      hint: "↑↓ select · enter choose · esc cancel",
-    });
-    if (idx === null) return;
-    const picked = list[idx];
-    if (!picked) return;
-
-    const confirmIdx = await promptSelect(bridge, {
-      title: `Delete "${picked.title}"?`,
-      body: ["This cannot be undone."],
-      options: [{ label: "Yes, delete" }, { label: "No" }],
-      escResolvesTo: 1, // Esc = No
-      selectedIndex: 1, // destructive: default to No
-      accent: "warn",
-      hint: "↑↓ select · enter choose · esc cancel",
-    });
-    if (confirmIdx !== 0) return;
-    await doDeleteSession(bridge, picked.key);
-  }
-
-  // `/model` (legacy UI): pick a provider, then a model configured under it.
-  async function cmdModelPicker(bridge: UiBridge): Promise<void> {
-    const providers = providerChoices();
-    if (providers.length === 0) {
-      bridge.emitEvent({
-        t: "notice",
-        text: "No models configured. Add them under providers.<name>.models in your config.json.",
-        tone: "info",
-      });
-      return;
-    }
-    const provOptions: SelectOption[] = providers.map((p) => ({
-      label: p.label + (p.current ? "  (current)" : ""),
-      detail: `${p.modelCount} model${p.modelCount === 1 ? "" : "s"}`,
-    }));
-    const provIdx = await promptSelect(bridge, {
-      title: "Select provider",
-      options: provOptions,
-      escResolvesTo: null, // Esc = cancel
-      accent: "info",
-      hint: "↑↓ select · enter open · esc cancel",
-    });
-    if (provIdx === null) return;
-    const provider = providers[provIdx];
-    if (!provider) return;
-
-    const models = modelChoices(provider.name);
-    if (models.length === 0) {
-      bridge.emitEvent({ t: "notice", text: `No models under ${provider.label}.`, tone: "info" });
-      return;
-    }
-    const modelOptions: SelectOption[] = models.map((m) => ({
-      label: m.id + (m.current ? "  (current)" : ""),
-    }));
-    const modelIdx = await promptSelect(bridge, {
-      title: `Select model — ${provider.label}`,
-      options: modelOptions,
-      escResolvesTo: null, // Esc = cancel
-      accent: "info",
-      hint: "↑↓ select · enter switch · esc cancel",
-    });
-    if (modelIdx === null) return;
-    const model = models[modelIdx];
-    if (!model) return;
-
-    const res = settings.setActiveModel(provider.name, model.id);
-    if (!res.ok) {
-      bridge.emitEvent({ t: "notice", text: res.error, tone: "error" });
-      return;
-    }
-    bridge.emitEvent({ t: "notice", text: `Model: ${provider.name}/${model.id}`, tone: "info" });
-  }
-
-  // Dispatch one submitted line: CLI-only chat commands (`/new`, `/sessions`,
-  // `/delete`, `/stop`) are intercepted here before the router (which would
-  // otherwise send them to the model); other slash commands mirror the
-  // CommandRouter semantics used by every other front end; anything else is
-  // a normal chat turn. `/stop` while actually busy is handled directly in
-  // the Ink app (App.tsx) since input submission is normally blocked mid-turn
-  // — this branch only fires for a `/stop` typed while idle, so it always
-  // reports "nothing to stop" (the router's built-in cmdStop can't see this
-  // CLI's in-flight turn at all, since it only knows about the channel-loop
-  // task registry the CLI doesn't use).
-  async function handleSlashOrMessage(bridge: UiBridge, line: string): Promise<void> {
-    const cmd = line.trim().toLowerCase();
-    if (cmd === "/new") {
-      await cmdNewChat(bridge);
-      return;
-    }
-    if (cmd === "/sessions") {
-      await cmdSessions(bridge);
-      return;
-    }
-    if (cmd === "/delete") {
-      await cmdDeleteSession(bridge);
-      return;
-    }
-    if (cmd === "/model") {
-      await cmdModelPicker(bridge);
-      return;
-    }
-    if (cmd === "/stop") {
-      const stopped = stopCurrentTurn();
-      bridge.emitEvent({
-        t: "notice",
-        text: stopped ? "Stopped." : "No active task to stop.",
-        tone: "info",
-      });
-      return;
-    }
+  // Dispatch one submitted chat line: unknown slash commands go through the
+  // command router (like every other front end); anything else — and any slash
+  // the router does not answer — is a normal chat turn.
+  async function submitChatLine(bridge: UiBridge, line: string): Promise<void> {
     if (line.startsWith("/")) {
       const dummyMsg = { channel: "cli", senderId: "user", chatId: "direct", content: line };
       if (router.isPriority(line)) {
@@ -1156,159 +936,115 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         return;
       }
     }
-    await runTurnInk(bridge, line);
+    await runTurnTui(bridge, line);
   }
 
-  // "always" approves permission prompts for the rest of this session,
-  // surviving a `/settings` remount below.
+  // "always" approves permission prompts for the rest of this session.
   let alwaysAllow = false;
-  const PERMISSION_OPTIONS: readonly SelectOption[] = [
-    { label: "Yes" },
-    { label: "Yes, and don't ask again this session" },
-    { label: "No" },
-  ];
-  const PERMISSION_DECISIONS: readonly PermDecision[] = ["yes", "always", "no"];
 
-  // Remount loop: a fresh Ink instance + UiBridge per pass. `/settings` needs
-  // exclusive raw stdin (see keyboard.ts), so its handler unmounts the current
-  // Ink app first (via the App calling exit()) and this loop remounts a new
-  // one once the settings menu returns.
-  let firstMount = true;
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const bridge = new UiBridge();
-    let settingsRequested = false;
-
-    promptPermission = async (req) => {
-      if (alwaysAllow) return true;
-      let decision: PermDecision;
-      if (useTui) {
-        // The TUI shows the dedicated permission card (title, action, diff).
-        decision = await new Promise<PermDecision>((resolve) =>
-          bridge.emitEvent({ t: "permission", prompt: { ...req, resolve } }),
-        );
-      } else {
-        const idx = await promptSelect(bridge, {
-          title: `🔐 ${req.reason.replace(/^Error:\s*/, "")}`,
-          body: [`${req.tool}: ${req.action}`],
-          options: PERMISSION_OPTIONS,
-          escResolvesTo: 2, // Esc = No
-          accent: "warn",
-          hint: "↑↓ select · enter confirm · esc deny",
-        });
-        decision = PERMISSION_DECISIONS[idx ?? 2] ?? "no";
+  // A terminal on stdin but not on stdout (output redirected to a file) cannot
+  // host the fullscreen UI; keep a plain line-based chat for that case.
+  if (!isTuiAvailable()) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "❯ " });
+    rl.prompt();
+    for await (const line of rl) {
+      const text = line.trim();
+      if (text.length === 0) {
+        rl.prompt();
+        continue;
       }
-      if (decision === "always") alwaysAllow = true;
-      return decision !== "no";
-    };
+      if (text === "exit" || text === "quit") break;
+      const resp = await runTurn(text);
+      if (resp !== null) printResponse(resp, renderMarkdown);
+      rl.prompt();
+    }
+    rl.close();
+    await closeAllMcpServers(mcpConnections);
+    return;
+  }
 
-    const app = useTui
-      ? await mountTui({
-          bridge,
-          actions: {
-            submit: (line) => handleSlashOrMessage(bridge, line),
-            stop: () => stopCurrentTurn(),
-            pushHistory: (line) => cliHistory.push(line),
-            status: () => {
-              const session = sessions.getOrCreate(currentSessionId);
-              const modelId = cfg.agents.defaults.model;
-              const shortId = modelId.includes("/")
-                ? modelId.split("/").slice(1).join("/")
-                : modelId;
-              const active = resolveActiveModel(cfg);
-              const override = active.provider
-                ? findModelConfig(cfg, active.provider, shortId)
-                : null;
-              return {
-                version: VERSION,
-                model: modelId,
-                uptimeMs: Date.now() - startedAt,
-                contextWindow:
-                  override?.contextWindowTokens !== undefined
-                    ? override.contextWindowTokens.toLocaleString("en-US")
-                    : "default",
-                sessionMessages: session.messages.length,
-              };
-            },
-            usage: () => {
-              const totals = getSessionUsage(sessions.getOrCreate(currentSessionId));
-              return {
-                calls: totals?.callCount ?? 0,
-                lastModel: totals?.lastModel ?? cfg.agents.defaults.model,
-                promptTokens: totals?.promptTokens ?? 0,
-                completionTokens: totals?.completionTokens ?? 0,
-                totalTokens: totals?.totalTokens ?? 0,
-              };
-            },
-            hasPendingSummary: () => hasPendingSummary(),
-            summarizeSession: () =>
-              summarizeCurrentSession((label) => {
-                if (label === null) bridge.emitEvent({ t: "busy", value: false });
-                else bridge.emitEvent({ t: "busy", value: true, label });
-              }),
-            skipSummary: () => skipSummary(),
-            newSession: () => doNewSession(bridge),
-            listSessions: () => sessionChoices(),
-            switchSession: (key) => doSwitchSession(bridge, key),
-            deleteSession: (key) => doDeleteSession(bridge, key),
-            listProviders: () => providerChoices(),
-            listModels: (provider) => modelChoices(provider),
-            setModel: (provider, modelId) => {
-              const res = settings.setActiveModel(provider, modelId);
-              if (!res.ok) {
-                bridge.emitEvent({ t: "notice", text: res.error, tone: "error" });
-                return { ok: false, error: res.error };
-              }
-              bridge.emitEvent({
-                t: "notice",
-                text: `Model: ${provider}/${modelId}`,
-                tone: "info",
-              });
-              return { ok: true };
-            },
-          },
+  const bridge = new UiBridge();
+
+  promptPermission = async (req) => {
+    if (alwaysAllow) return true;
+    // The TUI shows the dedicated permission card (title, action, diff).
+    const decision = await new Promise<PermDecision>((resolve) =>
+      bridge.emitEvent({ t: "permission", prompt: { ...req, resolve } }),
+    );
+    if (decision === "always") alwaysAllow = true;
+    return decision !== "no";
+  };
+
+  const app = await mountTui({
+    bridge,
+    actions: {
+      submit: (line) => submitChatLine(bridge, line),
+      stop: () => stopCurrentTurn(),
+      pushHistory: (line) => cliHistory.push(line),
+      status: () => {
+        const session = sessions.getOrCreate(currentSessionId);
+        const modelId = cfg.agents.defaults.model;
+        const shortId = modelId.includes("/") ? modelId.split("/").slice(1).join("/") : modelId;
+        const active = resolveActiveModel(cfg);
+        const override = active.provider ? findModelConfig(cfg, active.provider, shortId) : null;
+        return {
           version: VERSION,
-          model: cfg.agents.defaults.model,
-          workspace: wsDisplay,
-          initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
-          history: cliHistory.all,
-          settings: {
-            controller: settings,
-            skillsLoader,
-            getSession: () => sessions.getOrCreate(currentSessionId),
-          },
-          ...(firstRun ? { initialView: { kind: "onboard" as const } } : {}),
-        })
-      : mountApp({
-          bridge,
-          version: VERSION,
-          model: cfg.agents.defaults.model,
-          statusLeft: wsDisplay,
-          statusRight: `v${VERSION}`,
-          showBanner: firstMount,
-          history: cliHistory.all,
-          initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
-          onSubmit: (line) => handleSlashOrMessage(bridge, line),
-          onHistoryPush: (line) => cliHistory.push(line),
-          onSettings: () => {
-            settingsRequested = true;
-          },
-          onBeforeExit: () => switchAway(bridge),
-          onStop: () => stopCurrentTurn(),
-        });
-
-    await app.waitUntilExit();
-    firstMount = false;
-
-    if (!settingsRequested) break;
-    await runSettingsMenu({
+          model: modelId,
+          uptimeMs: Date.now() - startedAt,
+          contextWindow:
+            override?.contextWindowTokens !== undefined
+              ? override.contextWindowTokens.toLocaleString("en-US")
+              : "default",
+          sessionMessages: session.messages.length,
+        };
+      },
+      usage: () => {
+        const totals = getSessionUsage(sessions.getOrCreate(currentSessionId));
+        return {
+          calls: totals?.callCount ?? 0,
+          lastModel: totals?.lastModel ?? cfg.agents.defaults.model,
+          promptTokens: totals?.promptTokens ?? 0,
+          completionTokens: totals?.completionTokens ?? 0,
+          totalTokens: totals?.totalTokens ?? 0,
+        };
+      },
+      hasPendingSummary: () => hasPendingSummary(),
+      summarizeSession: () =>
+        summarizeCurrentSession((label) => {
+          if (label === null) bridge.emitEvent({ t: "busy", value: false });
+          else bridge.emitEvent({ t: "busy", value: true, label });
+        }),
+      skipSummary: () => skipSummary(),
+      newSession: () => doNewSession(bridge),
+      listSessions: () => sessionChoices(),
+      switchSession: (key) => doSwitchSession(bridge, key),
+      deleteSession: (key) => doDeleteSession(bridge, key),
+      listProviders: () => providerChoices(),
+      listModels: (provider) => modelChoices(provider),
+      setModel: (provider, modelId) => {
+        const res = settings.setActiveModel(provider, modelId);
+        if (!res.ok) {
+          bridge.emitEvent({ t: "notice", text: res.error, tone: "error" });
+          return { ok: false, error: res.error };
+        }
+        bridge.emitEvent({ t: "notice", text: `Model: ${provider}/${modelId}`, tone: "info" });
+        return { ok: true };
+      },
+    },
+    version: VERSION,
+    model: cfg.agents.defaults.model,
+    workspace: wsDisplay,
+    initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
+    history: cliHistory.all,
+    settings: {
       controller: settings,
       skillsLoader,
       getSession: () => sessions.getOrCreate(currentSessionId),
-    });
-  }
+    },
+    ...(firstRun ? { initialView: { kind: "onboard" as const } } : {}),
+  });
 
-  clearInterval(keepAlive);
+  await app.waitUntilExit();
   await closeAllMcpServers(mcpConnections);
   console.log(styled("Goodbye!", ansi.dim));
 }

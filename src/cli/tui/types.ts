@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
 
 /**
- * Renderer-agnostic contract between the imperative agent turn runner and any
- * UI. Canonical definition lives here; `cli/ink/types.ts` re-exports it so the
- * legacy Ink UI and its tests keep their existing import paths.
+ * Renderer-agnostic contract between the imperative agent turn runner and the
+ * TUI: the events the agent loop emits and the selector/permission prompt
+ * shapes the UI answers.
  */
 
 /** A finalized transcript entry. */
