@@ -312,6 +312,8 @@ function walkToParent(
 }
 
 function coerceValue(raw: string, existing: unknown): unknown {
+  // `null` clears any nullable leaf, including one that currently holds a number.
+  if (raw === "null") return null;
   if (typeof existing === "number") {
     const n = Number(raw);
     return Number.isNaN(n) ? raw : n;

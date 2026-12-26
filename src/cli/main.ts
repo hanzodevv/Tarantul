@@ -28,10 +28,11 @@ import { WebFetchTool, WebSearchTool } from "../agent/tools/web.js";
 import { getSessionUsage, recordTurnUsage } from "../agent/usage.js";
 import { MessageBus } from "../bus/queue.js";
 import { CommandRouter, registerBuiltinCommands } from "../command/index.js";
-import { getConfigPath, loadConfig, setConfigPath } from "../config/loader.js";
+import { getConfigPath, loadConfig, saveConfig, setConfigPath } from "../config/loader.js";
 import { getCliHistoryPath } from "../config/paths.js";
 import { getCronDir } from "../config/paths.js";
 import {
+  type Config,
   findModelConfig,
   getWorkspacePath as getWorkspacePathFromConfig,
   resolveActiveModel,
@@ -63,6 +64,7 @@ import { CliHistory, readStdin } from "./repl.js";
 import { runSettingsMenu } from "./settings-menu.js";
 import type { ModelChoice, ProviderChoice, SessionChoice } from "./tui/actions.js";
 import { isTuiAvailable, mountTui } from "./tui/run.js";
+import { runOnboardingTui } from "./tui/views/onboard.js";
 
 const LOGO = "🕷️";
 
@@ -129,6 +131,11 @@ function flagBool(args: ParsedArgs, ...names: string[]): boolean {
 // Config + provider bootstrap
 // ---------------------------------------------------------------------------
 
+/** OpenTUI is the default front end; `TARANTUL_TUI=ink` falls back to Ink. */
+function preferTui(): boolean {
+  return process.env["TARANTUL_TUI"] !== "ink" && isTuiAvailable();
+}
+
 function loadRuntimeConfig(configPath?: string, workspace?: string) {
   if (configPath) {
     const abs = resolve(configPath);
@@ -170,7 +177,14 @@ async function cmdOnboard(args: ParsedArgs): Promise<void> {
   // Interactive terminal → run the guided wizard (provider → key → model).
   // On an existing config we start from it so the user edits rather than resets.
   const interactive = process.stdin.isTTY && process.stdout.isTTY && !flagBool(args, "no-input");
-  if (interactive) {
+  if (interactive && preferTui()) {
+    if (existsSync(cfgPath)) {
+      console.log(styled(`Reconfiguring existing config at ${cfgPath}`, ansi.dim));
+    }
+    const base = existsSync(cfgPath) ? load(cfgPath) : load();
+    if (ws) (base.agents.defaults as Record<string, unknown>)["workspace"] = ws;
+    await runOnboardingTui({ configPath: cfgPath, baseConfig: base });
+  } else if (interactive) {
     if (existsSync(cfgPath)) {
       console.log(styled(`Reconfiguring existing config at ${cfgPath}`, ansi.dim));
     }
@@ -463,18 +477,30 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     // Suppress pino output for clean CLI experience
     setLogLevel("silent");
   }
+  // The OpenTUI front end is the default; `TARANTUL_TUI=ink` keeps the legacy UI.
+  const useTui = preferTui();
 
   // First run: no config yet and an interactive terminal → guided setup wizard,
   // so the user isn't dropped into a chat with no provider/key configured.
-  if (process.stdin.isTTY && process.stdout.isTTY) {
-    const cfgFile = configPath ? resolve(configPath) : getConfigPath();
-    if (!existsSync(cfgFile)) {
-      if (configPath) setConfigPath(cfgFile);
-      await runOnboarding({ configPath: cfgFile, baseConfig: loadConfig(cfgFile) });
-    }
+  // With the TUI the wizard is a view inside the app (the mount opens on the
+  // onboard screen); the legacy path runs its plain-terminal wizard first.
+  const cfgFile = configPath ? resolve(configPath) : getConfigPath();
+  const firstRun = process.stdin.isTTY && process.stdout.isTTY && !existsSync(cfgFile);
+  if (firstRun && !useTui) {
+    if (configPath) setConfigPath(cfgFile);
+    await runOnboarding({ configPath: cfgFile, baseConfig: loadConfig(cfgFile) });
   }
 
-  const cfg = loadRuntimeConfig(configPath, workspace);
+  let cfg: Config;
+  if (firstRun && useTui) {
+    // Defaults are written up front so a skipped wizard still leaves a usable file.
+    cfg = loadConfig(cfgFile);
+    setConfigPath(cfgFile);
+    if (workspace) (cfg.agents.defaults as Record<string, unknown>)["workspace"] = workspace;
+    saveConfig(cfg, cfgFile);
+  } else {
+    cfg = loadRuntimeConfig(configPath, workspace);
+  }
   const wsPath = getWorkspacePathFromConfig(cfg);
   if (!existsSync(wsPath)) mkdirSync(wsPath, { recursive: true });
 
@@ -673,8 +699,6 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   const cliHistory = new CliHistory(getCliHistoryPath());
   const wsDisplay = wsPath.replace(homedir(), "~");
   const startedAt = Date.now();
-  // Opt-in OpenTUI UI (M1/M2). The legacy Ink UI stays the default until M3.
-  const useTui = process.env["TARANTUL_TUI"] === "opentui" && isTuiAvailable();
 
   // The in-flight turn's abort controller, if any — set for the duration of
   // runTurnInk() below so a Ctrl-C (or other "stop") request has something to
@@ -1216,9 +1240,6 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
                 totalTokens: totals?.totalTokens ?? 0,
               };
             },
-            openSettings: () => {
-              settingsRequested = true;
-            },
             hasPendingSummary: () => hasPendingSummary(),
             summarizeSession: () =>
               summarizeCurrentSession((label) => {
@@ -1251,6 +1272,12 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
           workspace: wsDisplay,
           initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
           history: cliHistory.all,
+          settings: {
+            controller: settings,
+            skillsLoader,
+            getSession: () => sessions.getOrCreate(currentSessionId),
+          },
+          ...(firstRun ? { initialView: { kind: "onboard" as const } } : {}),
         })
       : mountApp({
           bridge,

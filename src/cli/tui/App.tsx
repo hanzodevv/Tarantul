@@ -7,7 +7,10 @@ import {
   type TextareaRenderable,
 } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SettingsController } from "../../config/settings.js";
+import type { Session } from "../../session/manager.js";
+import type { SkillsLoader } from "../../skills/index.js";
 import { displayWidth } from "../render.js";
 import type { TuiActions } from "./actions.js";
 import { type CommandDef, filterCommands, findCommand } from "./commands.js";
@@ -28,17 +31,21 @@ import {
   BUSY_HINTS,
   CHAT_HINTS,
   DOUBLE_CTRL_C_MS,
+  ONBOARD_HINTS,
   PALETTE_HINTS,
   PERMISSION_ENTER_GUARD_MS,
   PERMISSION_HINTS,
   QUEUE_HINT,
   QUIT_ARMED_HINTS,
+  SETTINGS_HINTS,
   TOAST_MS,
   parseHint,
 } from "./keymap.js";
 import { filterPalette } from "./palette.js";
+import type { SettingsEnv } from "./settings/registry.js";
 import {
   type TuiState,
+  type TuiView,
   answerModal,
   answerPermission,
   askModal,
@@ -47,6 +54,8 @@ import {
 } from "./store.js";
 import { palette } from "./theme.js";
 import type { ReplayEntry, UiBridge } from "./types.js";
+import { type OnboardingResult, OnboardingView } from "./views/onboard.js";
+import { SettingsView } from "./views/settings.js";
 
 export interface TuiProps {
   bridge: UiBridge;
@@ -57,13 +66,20 @@ export interface TuiProps {
   workspace: string;
   initialTranscript: ReplayEntry[];
   history: readonly string[];
+  /** Settings, skills and session access for the settings view and onboarding. */
+  settings: {
+    controller: SettingsController;
+    skillsLoader: SkillsLoader;
+    getSession: () => Session;
+  };
+  /** Screen shown on mount; first runs open onboarding. */
+  initialView?: TuiView | undefined;
   /** Tears the renderer down; the mount handle resolves. */
   onExit: () => void;
 }
 
 const MIN_COLUMNS = 80;
 const MIN_ROWS = 24;
-const VIEW_NAME = "chat";
 
 function toRgba(color: string | RGBA): RGBA {
   return typeof color === "string" ? RGBA.fromHex(color) : color;
@@ -96,6 +112,7 @@ export function App(props: TuiProps): ReactNode {
       entries: props.initialTranscript,
       history: props.history,
       model: props.model,
+      ...(props.initialView ? { view: props.initialView } : {}),
     }),
   );
   const state = useTuiState(store);
@@ -105,6 +122,8 @@ export function App(props: TuiProps): ReactNode {
   const toastTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   const [permissionIndex, setPermissionIndex] = useState(0);
   const [modelPicker, setModelPicker] = useState<{ provider: string; ids: string[] } | null>(null);
+  const [settingsTitle, setSettingsTitle] = useState("");
+  const advancedPathRef = useRef("");
 
   const { actions, bridge } = props;
 
@@ -353,8 +372,7 @@ export function App(props: TuiProps): ReactNode {
           stopTurn();
           break;
         case "settings":
-          actions.openSettings();
-          props.onExit();
+          store.dispatch({ type: "set-view", view: { kind: "settings" } });
           break;
         case "new":
           void startNewSession();
@@ -370,7 +388,7 @@ export function App(props: TuiProps): ReactNode {
           break;
       }
     },
-    [actions, openDelete, openModelPicker, openSessions, props, startNewSession, stopTurn, store],
+    [actions, openDelete, openModelPicker, openSessions, startNewSession, stopTurn, store],
   );
 
   const clearComposer = useCallback((): void => {
@@ -532,6 +550,10 @@ export function App(props: TuiProps): ReactNode {
       return;
     }
 
+    // Non-chat views (settings, onboarding) own their keyboard; only the
+    // modal layer above them and Ctrl+C are handled here.
+    if (current.view.kind !== "chat") return;
+
     // Command palette: typing goes to its own input.
     if (current.palette.open) {
       const items = filterPalette(current.palette.query);
@@ -598,8 +620,7 @@ export function App(props: TuiProps): ReactNode {
         return;
       }
       if (key.name === ",") {
-        actions.openSettings();
-        props.onExit();
+        store.dispatch({ type: "set-view", view: { kind: "settings" } });
         key.preventDefault();
         return;
       }
@@ -693,7 +714,43 @@ export function App(props: TuiProps): ReactNode {
     }
   });
 
-  const hints = permission
+  const settingsEnv = useMemo<SettingsEnv>(
+    () => ({
+      controller: props.settings.controller,
+      skillsLoader: props.settings.skillsLoader,
+      getSession: props.settings.getSession,
+      pickModel: () => openModelPicker(),
+      exit: () => store.dispatch({ type: "set-view", view: { kind: "chat" } }),
+      advanced: {
+        get: () => advancedPathRef.current,
+        set: (path: string) => {
+          advancedPathRef.current = path;
+        },
+      },
+    }),
+    [openModelPicker, props.settings, store],
+  );
+
+  const handleOnboardDone = useCallback(
+    (result: OnboardingResult): void => {
+      if (result.model) store.dispatch({ type: "set-model", model: result.model });
+      store.dispatch({ type: "set-view", view: { kind: "chat" } });
+    },
+    [store],
+  );
+
+  const view = state.view;
+  const inChat = view.kind === "chat";
+  const viewName =
+    view.kind === "onboard"
+      ? "onboard"
+      : view.kind === "settings"
+        ? settingsTitle.length > 0
+          ? `settings / ${settingsTitle}`
+          : "settings"
+        : "chat";
+
+  const chatHints = permission
     ? PERMISSION_HINTS
     : modal
       ? parseHint(modal.spec.hint)
@@ -708,6 +765,14 @@ export function App(props: TuiProps): ReactNode {
                 ? [...BUSY_HINTS, QUEUE_HINT]
                 : BUSY_HINTS
               : CHAT_HINTS;
+  const hints =
+    view.kind === "onboard"
+      ? ONBOARD_HINTS
+      : view.kind === "settings"
+        ? modal
+          ? parseHint(modal.spec.hint)
+          : SETTINGS_HINTS
+        : chatHints;
 
   const paletteItems = filterPalette(state.palette.query);
   const paletteIndex = Math.min(state.palette.index, Math.max(0, paletteItems.length - 1));
@@ -720,33 +785,47 @@ export function App(props: TuiProps): ReactNode {
     return (
       <box width="100%" height="100%" flexDirection="column" backgroundColor={palette.background}>
         <TooSmall width={width} height={height} />
-        <Composer
-          textareaRef={textareaRef}
-          model={state.model}
-          focused
-          onSubmit={submitDraft}
-          onDraft={handleDraft}
-          draft={state.draft}
-        />
+        {inChat ? (
+          <Composer
+            textareaRef={textareaRef}
+            model={state.model}
+            focused
+            onSubmit={submitDraft}
+            onDraft={handleDraft}
+            draft={state.draft}
+          />
+        ) : null}
       </box>
     );
   }
 
   return (
     <box width="100%" height="100%" flexDirection="column" backgroundColor={palette.background}>
-      <Header view={VIEW_NAME} workspace={props.workspace} busySince={state.busySince} />
-      {empty ? (
-        <StartView version={props.version} model={state.model} rows={height} />
-      ) : (
-        <Transcript store={store} scrollRef={scrollRef} dimmed={modal !== null} />
-      )}
-      {!state.follow && !empty ? <NewMessagesHint onJump={scrollToBottom} /> : null}
-      {permission ? (
+      <Header view={viewName} workspace={props.workspace} busySince={state.busySince} />
+      {inChat &&
+        (empty ? (
+          <StartView version={props.version} model={state.model} rows={height} />
+        ) : (
+          <Transcript store={store} scrollRef={scrollRef} dimmed={modal !== null} />
+        ))}
+      {inChat && !state.follow && !empty ? <NewMessagesHint onJump={scrollToBottom} /> : null}
+      {inChat && permission ? (
         <PermissionCard
           prompt={permission}
           index={permissionIndex}
           onChoose={(decision) => answerPermission(store, decision)}
         />
+      ) : null}
+      {view.kind === "settings" ? (
+        <SettingsView
+          env={settingsEnv}
+          store={store}
+          modalOpen={modal !== null}
+          onTitle={setSettingsTitle}
+        />
+      ) : null}
+      {view.kind === "onboard" ? (
+        <OnboardingView controller={props.settings.controller} onDone={handleOnboardDone} />
       ) : null}
       {modal ? (
         <box
@@ -772,7 +851,7 @@ export function App(props: TuiProps): ReactNode {
           preview={modelPreview}
         />
       ) : null}
-      {!modal && state.palette.open ? (
+      {inChat && !modal && state.palette.open ? (
         <PaletteModal
           items={paletteItems}
           index={paletteIndex}
@@ -781,7 +860,7 @@ export function App(props: TuiProps): ReactNode {
           onPick={(index) => choosePalette(index)}
         />
       ) : null}
-      {!modal && !state.palette.open && acOpen ? (
+      {inChat && !modal && !state.palette.open && acOpen ? (
         <Autocomplete
           items={suggestions}
           index={state.acIndex}
@@ -791,7 +870,7 @@ export function App(props: TuiProps): ReactNode {
           }}
         />
       ) : null}
-      {heavyOverlay ? null : (
+      {!inChat || heavyOverlay ? null : (
         <Composer
           textareaRef={textareaRef}
           model={state.model}

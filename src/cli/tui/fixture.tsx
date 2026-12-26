@@ -2,8 +2,9 @@
 /**
  * Scripted TUI for visual checks — no provider, no network, no session store.
  *
- *   bun run src/cli/tui/fixture.tsx                     # start screen
- *   FIXTURE_MODE=chat bun run src/cli/tui/fixture.tsx   # pre-seeded transcript
+ *   bun run src/cli/tui/fixture.tsx                       # start screen
+ *   FIXTURE_MODE=chat bun run src/cli/tui/fixture.tsx     # pre-seeded transcript
+ *   FIXTURE_MODE=onboard bun run src/cli/tui/fixture.tsx  # onboarding wizard
  *
  * Every flow works as in the real app: `/new`, `/sessions`, `/delete` and
  * `/model` (also Ctrl+N / Ctrl+O / the model name) drive the TUI's own
@@ -12,7 +13,11 @@
  * message plays a scripted turn with tools, streamed markdown and a failure.
  * While a turn runs, messages queue up and drain afterwards; Ctrl+C stops it.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { loadConfig, saveConfig } from "../../config/loader.js";
+import { SettingsController } from "../../config/settings.js";
+import type { Session } from "../../session/manager.js";
+import { SkillsLoader } from "../../skills/index.js";
 import type { TuiActions } from "./actions.js";
 import { mountTui } from "./run.js";
 import { UiBridge } from "./types.js";
@@ -150,6 +155,38 @@ async function main(): Promise<void> {
     // best effort only
   }
 
+  // A real config file so the settings view edits something concrete.
+  const cfgPath = "/tmp/tarantul-tui-fixture/config.json";
+  const cfg = loadConfig(cfgPath);
+  cfg.agents.defaults.model = "anthropic/claude-sonnet";
+  cfg.agents.defaults.workspace = "/tmp/tarantul-tui-fixture/workspace";
+  cfg.providers.anthropic.apiKey = "sk-ant-fixture-key-1234567890";
+  if (!cfg.providers.anthropic.models.some((m) => m.id === "claude-sonnet")) {
+    cfg.providers.anthropic.models.push({ id: "claude-sonnet" });
+  }
+  saveConfig(cfg, cfgPath);
+  if (!existsSync(cfg.agents.defaults.workspace)) {
+    mkdirSync(cfg.agents.defaults.workspace, { recursive: true });
+  }
+  const controller = new SettingsController(cfg, cfgPath);
+  const skillsLoader = new SkillsLoader(cfg.agents.defaults.workspace);
+  const usageSession = {
+    metadata: {
+      usage: {
+        promptTokens: 12_480,
+        completionTokens: 1_206,
+        totalTokens: 13_686,
+        cachedTokens: 0,
+        costUsd: 0.0123,
+        costKnown: true,
+        callCount: 3,
+        lastModel: "claude-sonnet",
+        lastUpdatedAt: new Date().toISOString(),
+      },
+    },
+    messages: [],
+  } as unknown as Session;
+
   const actions: TuiActions = {
     submit: async (line) => {
       const cmd = line.trim();
@@ -235,13 +272,6 @@ async function main(): Promise<void> {
       completionTokens: 1_206,
       totalTokens: 13_686,
     }),
-    openSettings: () => {
-      bridge.emitEvent({
-        t: "notice",
-        text: "[fixture] /settings is answered by main.ts in the real app",
-        tone: "info",
-      });
-    },
     hasPendingSummary: () => pendingSummary,
     summarizeSession: async () => {
       bridge.emitEvent({ t: "busy", value: true, label: "Summarizing session…" });
@@ -298,6 +328,11 @@ async function main(): Promise<void> {
         current: provider === currentProvider && id === currentModel,
       })),
     setModel: (provider, modelId) => {
+      const result = controller.setActiveModel(provider, modelId);
+      if (!result.ok) {
+        bridge.emitEvent({ t: "notice", text: result.error, tone: "error" });
+        return { ok: false, error: result.error };
+      }
       currentProvider = provider;
       currentModel = modelId;
       bridge.emitEvent({ t: "notice", text: `Model: ${provider}/${modelId}`, tone: "info" });
@@ -318,6 +353,12 @@ async function main(): Promise<void> {
     workspace: "~/.tarantul/workspace",
     initialTranscript: mode === "chat" ? chatSeed : [],
     history: ["привет", "/status", "сделай сводку по заметкам"],
+    settings: {
+      controller,
+      skillsLoader,
+      getSession: () => usageSession,
+    },
+    ...(mode === "onboard" ? { initialView: { kind: "onboard" as const } } : {}),
   });
 
   await app.waitUntilExit();

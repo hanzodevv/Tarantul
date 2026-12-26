@@ -57,9 +57,6 @@ export interface TuiActions {
   status(): StatusInfo;
   /** Snapshot for `/usage`. */
   usage(): UsageInfo;
-  /** Leaves the TUI and opens the settings menu (legacy path until M3). */
-  openSettings(): void;
-
   /** True when the current session has unconsolidated turns worth summarizing. */
   hasPendingSummary(): boolean;
   /** Consolidate the pending turns into memory, title and persist the session. */

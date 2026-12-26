@@ -57,6 +57,19 @@ export const PALETTE_HINTS: readonly Hint[] = [
 /** Busy with queued messages: how to drop the last one. */
 export const QUEUE_HINT: Hint = { key: "ctrl+x", label: "drop queued" };
 
+/** Settings view (settings.png). */
+export const SETTINGS_HINTS: readonly Hint[] = [
+  { key: "↑↓", label: "select" },
+  { key: "enter", label: "choose" },
+  { key: "esc", label: "cancel" },
+];
+
+/** Onboarding wizard (onboarding.png). */
+export const ONBOARD_HINTS: readonly Hint[] = [
+  { key: "enter", label: "confirm" },
+  { key: "esc", label: "skip" },
+];
+
 /** Parse a legacy `SelectorSpec.hint` such as "↑↓ select · enter choose · esc cancel". */
 export function parseHint(spec: string | undefined): readonly Hint[] {
   if (!spec) return MODAL_HINTS;

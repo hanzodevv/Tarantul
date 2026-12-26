@@ -36,7 +36,11 @@ export interface PaletteState {
   index: number;
 }
 
+/** Which screen fills the body: chat, the settings view or the onboarding wizard. */
+export type TuiView = { kind: "chat" } | { kind: "settings" } | { kind: "onboard" };
+
 export interface TuiState {
+  view: TuiView;
   transcript: TranscriptSlice;
   live: LiveSlice;
   /** Epoch ms when the current busy period began; null while idle. */
@@ -78,6 +82,7 @@ export type TuiAction =
   | { type: "append-user"; text: string }
   | { type: "append-output"; lines: readonly string[] }
   | { type: "set-model"; model: string }
+  | { type: "set-view"; view: TuiView }
   | { type: "set-draft"; text: string }
   | { type: "set-ac-index"; index: number }
   | { type: "dismiss-ac"; forText: string | null }
@@ -105,6 +110,8 @@ export interface TuiInit {
   history: readonly string[];
   /** Current model id; defaults to empty (tests). */
   model?: string;
+  /** Screen shown on mount; defaults to chat. */
+  view?: TuiView;
 }
 
 const EMPTY_PALETTE: PaletteState = { open: false, query: "", index: 0 };
@@ -120,6 +127,7 @@ export function createInitialState(init: TuiInit): TuiState {
     );
   }
   return {
+    view: init.view ?? { kind: "chat" },
     transcript: initialTranscriptSlice(nextId, items),
     live: initialLiveSlice,
     busySince: null,
@@ -196,6 +204,9 @@ export function tuiReduce(state: TuiState, action: TuiAction): TuiState {
           lines: action.lines,
         }),
       };
+
+    case "set-view":
+      return action.view.kind === state.view.kind ? state : { ...state, view: action.view };
 
     case "set-model":
       return action.model === state.model ? state : { ...state, model: action.model };
