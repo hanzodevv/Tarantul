@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/react */
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { type RefObject, useEffect, useMemo } from "react";
+import { type RefObject, memo, useEffect, useMemo } from "react";
 import { glyphs } from "../glyphs.js";
 import { type MdBlock, type MdColor, type MdSpan, parseMarkdown } from "../markdown.js";
 import type { LiveSlice } from "../state.js";
-import { type TuiStore, useTuiState } from "../store.js";
+import { type TuiStore, useTuiSelector } from "../store.js";
 import { type ColorInput, palette } from "../theme.js";
 import type { TranscriptItem } from "../types.js";
 
@@ -186,7 +186,13 @@ function ToolCard({
   );
 }
 
-function ItemView({ item, dimmed }: { item: TranscriptItem; dimmed: boolean }) {
+const ItemView = memo(function ItemView({
+  item,
+  dimmed,
+}: {
+  item: TranscriptItem;
+  dimmed: boolean;
+}) {
   switch (item.kind) {
     case "user":
       return <UserLine text={item.text} dimmed={dimmed} />;
@@ -220,7 +226,7 @@ function ItemView({ item, dimmed }: { item: TranscriptItem; dimmed: boolean }) {
         </box>
       );
   }
-}
+});
 
 /** Running tools and the assistant text currently streaming, in that order. */
 function LiveRegion({ live, dimmed }: { live: LiveSlice; dimmed: boolean }) {
@@ -246,7 +252,7 @@ function LiveRegion({ live, dimmed }: { live: LiveSlice; dimmed: boolean }) {
  * instead of clipping; the scrollbar is hidden and its reserved gutter doubles
  * as the right padding, which keeps the text edge aligned with the composer.
  */
-export function Transcript({
+export const Transcript = memo(function Transcript({
   store,
   scrollRef,
   dimmed,
@@ -255,15 +261,19 @@ export function Transcript({
   scrollRef: RefObject<ScrollBoxRenderable | null>;
   dimmed: boolean;
 }) {
-  const state = useTuiState(store);
-  const { items } = state.transcript;
-  const follow = state.follow;
+  // Narrow subscriptions: typing in the composer changes `draft` every
+  // keystroke, and a 2000-message session must not re-render its transcript
+  // for that. Selectors return slice references that keep their identity.
+  const transcript = useTuiSelector(store, (s) => s.transcript);
+  const live = useTuiSelector(store, (s) => s.live);
+  const follow = useTuiSelector(store, (s) => s.follow);
+  const items = transcript.items;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-follow on every content change
   useEffect(() => {
     if (!follow) return;
     scrollRef.current?.scrollTo(Number.POSITIVE_INFINITY);
-  }, [follow, items, state.live, scrollRef]);
+  }, [follow, items, live, scrollRef]);
 
   return (
     <box flexGrow={1} minHeight={0} paddingLeft={2}>
@@ -281,8 +291,8 @@ export function Transcript({
             <ItemView item={item} dimmed={dimmed} />
           </box>
         ))}
-        <LiveRegion live={state.live} dimmed={dimmed} />
+        <LiveRegion live={live} dimmed={dimmed} />
       </scrollbox>
     </box>
   );
-}
+});

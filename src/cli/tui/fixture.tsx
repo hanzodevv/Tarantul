@@ -5,6 +5,7 @@
  *   bun run src/cli/tui/fixture.tsx                       # start screen
  *   FIXTURE_MODE=chat bun run src/cli/tui/fixture.tsx     # pre-seeded transcript
  *   FIXTURE_MODE=onboard bun run src/cli/tui/fixture.tsx  # onboarding wizard
+ *   FIXTURE_MODE=perf bun run src/cli/tui/fixture.tsx     # 2000-message session (latency probe)
  *
  * Every flow works as in the real app: `/new`, `/sessions`, `/delete` and
  * `/model` (also Ctrl+N / Ctrl+O / the model name) drive the TUI's own
@@ -344,6 +345,14 @@ async function main(): Promise<void> {
     { role: "user" as const, text: "что мы решили про tarantul-engine? и прогони тесты" },
     { role: "assistant" as const, text: "Записал решение в notes/Tarantul Engine.md." },
   ];
+  // A long session for the latency probe (bench/tui-render.bench.ts).
+  const perfSeed = Array.from({ length: 2000 }, (_, i) => ({
+    role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+    text:
+      i % 2 === 0
+        ? `вопрос ${i}: как устроен гибридный поиск и что мы решили про граф памяти?`
+        : `ответ ${i}: помню три заметки о проекте и ссылки между ними; кратко перескажу суть.`,
+  }));
 
   const app = await mountTui({
     bridge,
@@ -351,7 +360,7 @@ async function main(): Promise<void> {
     version: "0.0.1",
     model: `${currentProvider}/${currentModel}`,
     workspace: "~/.tarantul/workspace",
-    initialTranscript: mode === "chat" ? chatSeed : [],
+    initialTranscript: mode === "chat" ? chatSeed : mode === "perf" ? perfSeed : [],
     history: ["привет", "/status", "сделай сводку по заметкам"],
     settings: {
       controller,

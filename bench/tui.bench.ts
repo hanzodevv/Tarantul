@@ -1,9 +1,10 @@
 /**
  * Microbenchmark for the TUI reducer pipeline.
  *
- * Runs synthetic load against the pure parts of the TUI (no React rendering —
- * that would require ink-testing-library which we don't ship) and prints
- * wall-clock timings. Invoke with `bun run bench/tui.bench.ts`.
+ * Runs synthetic load against the pure parts of the TUI (no React rendering)
+ * and prints wall-clock timings. Invoke with `bun run bench/tui.bench.ts`.
+ * For end-to-end keystroke latency in a real PTY, use
+ * `bun run bench/tui-render.bench.ts [chat|perf]`.
  */
 
 import {
@@ -12,9 +13,8 @@ import {
   initialTranscriptSlice,
   type LiveSlice,
   type TranscriptSlice,
-} from "../src/cli/ink/state.ts";
-import type { UiEvent } from "../src/cli/ink/types.ts";
-import { visibleRange } from "../src/cli/ink/WindowedList.tsx";
+} from "../src/cli/tui/state.ts";
+import type { UiEvent } from "../src/cli/tui/types.ts";
 
 const STREAM_ITEMS = 1000;
 const ASSISTANT_LEN = 4096;
@@ -63,29 +63,6 @@ function benchStreaming(): void {
   });
 }
 
-function benchVisibleRange(): void {
-  console.log("WindowedList.visibleRange over 5,000 items × 1,000 scroll positions:");
-  const N = 5000;
-  const heights = new Array<number>(N).fill(3);
-  const offsets: number[] = new Array<number>(N);
-  let acc = 0;
-  for (let i = 0; i < N; i++) {
-    offsets[i] = acc;
-    acc += 3;
-  }
-  let first = 0;
-  let last = 0;
-  bench("1,000 visibleRange() calls", () => {
-    for (let s = 0; s < 1000; s++) {
-      const off = (s * 7) % Math.max(1, acc - 20);
-      const out = visibleRange(offsets, heights, off, 20);
-      first = out.first;
-      last = out.last;
-    }
-  });
-  console.log(`    (last first=${first} last=${last})`);
-}
-
 function benchTranscript(): void {
   console.log("Transcript reducer: 500 push events:");
   bench("500 assistant-end events on an empty transcript", () => {
@@ -100,6 +77,5 @@ function benchTranscript(): void {
 
 console.log("TUI microbenchmark (no rendering — pure reducer + math)\n");
 benchStreaming();
-benchVisibleRange();
 benchTranscript();
-console.log("\nDone. For end-to-end rendering benchmarks, run `bun run start agent` and watch CPU.");
+console.log("\nDone. For keystroke latency in a real PTY: `bun run bench/tui-render.bench.ts [chat|perf]`.");
