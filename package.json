@@ -36,6 +36,7 @@
     "api": "bun run src/api/server.ts",
     "test": "bun test",
     "test:coverage": "bun test --coverage",
+    "tui:fixture": "bun run src/cli/tui/fixture.tsx",
     "lint": "biome check src tests",
     "format": "biome format --write src tests",
     "typecheck": "tsc --noEmit",

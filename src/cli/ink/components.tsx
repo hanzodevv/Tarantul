@@ -100,7 +100,7 @@ const ItemInner = ({
    * undefined, Item falls back to rendering `item.text` inline.
    */
   renderedText?: string;
-}): React.ReactElement => {
+}): React.ReactElement | null => {
   const { columns } = useWindowSize();
   switch (item.kind) {
     case "user":
@@ -149,6 +149,10 @@ const ItemInner = ({
           </Text>
         </Box>
       );
+    case "output":
+      // Command output blocks are an OpenTUI-only item kind; the Ink UI never
+      // receives them (its commands answer through bridge notices instead).
+      return null;
   }
 };
 

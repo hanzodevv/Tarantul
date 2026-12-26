@@ -25,13 +25,14 @@ import {
 import { ToolRegistry } from "../agent/tools/registry.js";
 import { ExecTool } from "../agent/tools/shell.js";
 import { WebFetchTool, WebSearchTool } from "../agent/tools/web.js";
-import { recordTurnUsage } from "../agent/usage.js";
+import { getSessionUsage, recordTurnUsage } from "../agent/usage.js";
 import { MessageBus } from "../bus/queue.js";
 import { CommandRouter, registerBuiltinCommands } from "../command/index.js";
 import { getConfigPath, loadConfig, setConfigPath } from "../config/loader.js";
 import { getCliHistoryPath } from "../config/paths.js";
 import { getCronDir } from "../config/paths.js";
 import {
+  findModelConfig,
   getWorkspacePath as getWorkspacePathFromConfig,
   resolveActiveModel,
 } from "../config/schema.js";
@@ -40,6 +41,8 @@ import { CronService } from "../cron/service.js";
 import { createProvider } from "../providers/factory.js";
 import { type Session, SessionManager } from "../session/manager.js";
 import { BUILTIN_SKILLS_DIR, SkillsLoader } from "../skills/index.js";
+import { setLogLevel } from "../utils/logger.js";
+import { VERSION } from "../version.js";
 import {
   CLI_MEMORY_KEY,
   fallbackTitle,
@@ -58,8 +61,7 @@ import { runOnboarding } from "./onboarding.js";
 import { ansi, printProgress, printResponse, styled } from "./render.js";
 import { CliHistory, readStdin } from "./repl.js";
 import { runSettingsMenu } from "./settings-menu.js";
-import { VERSION } from "../version.js";
-import { setLogLevel } from "../utils/logger.js";
+import { isTuiAvailable, mountTui } from "./tui/run.js";
 
 const LOGO = "🕷️";
 
@@ -669,6 +671,9 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   const keepAlive = setInterval(() => {}, 1 << 30);
   const cliHistory = new CliHistory(getCliHistoryPath());
   const wsDisplay = wsPath.replace(homedir(), "~");
+  const startedAt = Date.now();
+  // Opt-in OpenTUI UI (M1/M2). The legacy Ink UI stays the default until M3.
+  const useTui = process.env["TARANTUL_TUI"] === "opentui" && isTuiAvailable();
 
   // The in-flight turn's abort controller, if any — set for the duration of
   // runTurnInk() below so a Ctrl-C (or other "stop") request has something to
@@ -792,6 +797,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       options: [{ label: "Yes" }, { label: "No" }],
       escResolvesTo: 1, // Esc = No
       accent: "info",
+      hint: "↑↓ select · enter choose · esc no",
     });
 
     if (choice === 0) {
@@ -858,7 +864,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       options,
       escResolvesTo: null, // Esc = cancel
       accent: "info",
-      hint: "↑↓ select · enter switch · esc cancel",
+      hint: "↑↓ select · enter choose · esc cancel",
     });
     if (idx === null) return;
     const picked = list[idx];
@@ -910,7 +916,9 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       body: ["This cannot be undone."],
       options: [{ label: "Yes, delete" }, { label: "No" }],
       escResolvesTo: 1, // Esc = No
+      selectedIndex: 1, // destructive: default to No
       accent: "warn",
+      hint: "↑↓ select · enter choose · esc cancel",
     });
     if (confirmIdx !== 0) return;
 
@@ -1095,30 +1103,79 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         options: PERMISSION_OPTIONS,
         escResolvesTo: 2, // Esc = No
         accent: "warn",
-        hint: "↑↓ select · enter confirm · esc no",
+        hint: "↑↓ select · enter confirm · esc deny",
       });
       const decision = PERMISSION_DECISIONS[idx ?? 2] ?? "no";
       if (decision === "always") alwaysAllow = true;
       return decision !== "no";
     };
 
-    const app = mountApp({
-      bridge,
-      version: VERSION,
-      model: cfg.agents.defaults.model,
-      statusLeft: wsDisplay,
-      statusRight: `v${VERSION}`,
-      showBanner: firstMount,
-      history: cliHistory.all,
-      initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
-      onSubmit: (line) => handleSlashOrMessage(bridge, line),
-      onHistoryPush: (line) => cliHistory.push(line),
-      onSettings: () => {
-        settingsRequested = true;
-      },
-      onBeforeExit: () => switchAway(bridge),
-      onStop: () => stopCurrentTurn(),
-    });
+    const app = useTui
+      ? await mountTui({
+          bridge,
+          actions: {
+            submit: (line) => handleSlashOrMessage(bridge, line),
+            stop: () => stopCurrentTurn(),
+            pushHistory: (line) => cliHistory.push(line),
+            status: () => {
+              const session = sessions.getOrCreate(currentSessionId);
+              const modelId = cfg.agents.defaults.model;
+              const shortId = modelId.includes("/")
+                ? modelId.split("/").slice(1).join("/")
+                : modelId;
+              const active = resolveActiveModel(cfg);
+              const override = active.provider
+                ? findModelConfig(cfg, active.provider, shortId)
+                : null;
+              return {
+                version: VERSION,
+                model: modelId,
+                uptimeMs: Date.now() - startedAt,
+                contextWindow:
+                  override?.contextWindowTokens !== undefined
+                    ? override.contextWindowTokens.toLocaleString("en-US")
+                    : "default",
+                sessionMessages: session.messages.length,
+              };
+            },
+            usage: () => {
+              const totals = getSessionUsage(sessions.getOrCreate(currentSessionId));
+              return {
+                calls: totals?.callCount ?? 0,
+                lastModel: totals?.lastModel ?? cfg.agents.defaults.model,
+                promptTokens: totals?.promptTokens ?? 0,
+                completionTokens: totals?.completionTokens ?? 0,
+                totalTokens: totals?.totalTokens ?? 0,
+              };
+            },
+            openSettings: () => {
+              settingsRequested = true;
+            },
+          },
+          version: VERSION,
+          model: cfg.agents.defaults.model,
+          workspace: wsDisplay,
+          initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
+          history: cliHistory.all,
+          onBeforeExit: () => switchAway(bridge),
+        })
+      : mountApp({
+          bridge,
+          version: VERSION,
+          model: cfg.agents.defaults.model,
+          statusLeft: wsDisplay,
+          statusRight: `v${VERSION}`,
+          showBanner: firstMount,
+          history: cliHistory.all,
+          initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
+          onSubmit: (line) => handleSlashOrMessage(bridge, line),
+          onHistoryPush: (line) => cliHistory.push(line),
+          onSettings: () => {
+            settingsRequested = true;
+          },
+          onBeforeExit: () => switchAway(bridge),
+          onStop: () => stopCurrentTurn(),
+        });
 
     await app.waitUntilExit();
     firstMount = false;

@@ -164,6 +164,41 @@ describe("applyUiEvent — transcript + live slices", () => {
     expect(t.items[0]!.kind).toBe("tool");
   });
 
+  it("tool events carry the raw tool name, falling back to the label chip", () => {
+    let t = emptyTranscript();
+    let l = emptyLive();
+    ({ transcript: t, live: l } = applyUiEvent(t, l, {
+      t: "tool-start",
+      id: "t1",
+      label: "exec(git status)",
+      name: "exec",
+    }));
+    expect(l.tools[0]!.name).toBe("exec");
+    ({ transcript: t, live: l } = applyUiEvent(t, l, {
+      t: "tool-end",
+      id: "t1",
+      ok: true,
+      detail: "ok",
+      name: "exec",
+    }));
+    expect((t.items[0] as { name: string }).name).toBe("exec");
+
+    let t2 = emptyTranscript();
+    let l2 = emptyLive();
+    ({ transcript: t2, live: l2 } = applyUiEvent(t2, l2, {
+      t: "tool-start",
+      id: "t2",
+      label: "memory_search(notes)",
+    }));
+    ({ transcript: t2, live: l2 } = applyUiEvent(t2, l2, {
+      t: "tool-end",
+      id: "t2",
+      ok: false,
+      detail: "boom",
+    }));
+    expect((t2.items[0] as { name: string }).name).toBe("memory_search");
+  });
+
   it("notice appends an info notice item to the transcript", () => {
     const t = emptyTranscript();
     const l = emptyLive();
@@ -275,7 +310,7 @@ describe("appSliceReduce — combined transcript+live reducer", () => {
     ];
     let s = {
       transcript: initialTranscriptSlice(3, items),
-      live: { ...initialLiveSlice, assistant: "leftover", tools: [{ id: "x", label: "l" }] },
+      live: { ...initialLiveSlice, assistant: "leftover", tools: [{ id: "x", label: "l", name: "l" }] },
     };
     s = appSliceReduce(s, { type: "event", e: { t: "clear" } });
     expect(s.transcript.items).toHaveLength(0);
