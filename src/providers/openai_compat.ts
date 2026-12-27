@@ -9,8 +9,8 @@ const ALLOWED_MSG_KEYS = new Set(["role", "content", "tool_calls", "tool_call_id
 
 const DEFAULT_OPENROUTER_HEADERS: Record<string, string> = {
   "HTTP-Referer": "https://github.com/FarkhodovIslom/tarantul",
-  "X-OpenRouter-Title": "tarantul",
-  "X-OpenRouter-Categories": "cli-agent,personal-agent",
+  "X-OpenRouter-Title": "Tarantul",
+  "X-OpenRouter-Categories": "cli-agent,personal-agent,coding-agent",
 };
 
 function shortToolId(): string {
