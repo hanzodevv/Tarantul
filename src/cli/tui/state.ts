@@ -1,5 +1,5 @@
 import { nextGraphemeBoundary, prevGraphemeBoundary } from "../../utils/text.js";
-import type { RunningTool, TranscriptItem, UiEvent } from "./types.js";
+import type { ReplayEntry, RunningTool, TranscriptItem, UiEvent } from "./types.js";
 
 /**
  * Split-state pattern for the fullscreen TUI.
@@ -113,6 +113,48 @@ function pushThinking(transcript: TranscriptSlice, text: string): TranscriptSlic
   return push(transcript, { id: transcript.nextId, kind: "thinking", text });
 }
 
+/**
+ * Append one replayed entry: reasoning → assistant text (when non-empty) →
+ * tool rows. Tools from the same assistant turn share a group id so the
+ * transcript renders them as one collapsible group.
+ */
+export function appendReplayEntry(
+  transcript: TranscriptSlice,
+  entry: ReplayEntry,
+): TranscriptSlice {
+  let next = transcript;
+  if (entry.role === "user") {
+    return push(next, { id: next.nextId, kind: "user", text: entry.text });
+  }
+  if (entry.reasoning) next = pushThinking(next, entry.reasoning);
+  if (entry.text.trim().length > 0) {
+    next = push(next, {
+      id: next.nextId,
+      kind: "assistant",
+      text: entry.text,
+      model: "",
+      time: "",
+    });
+  }
+  const tools = entry.tools ?? [];
+  if (tools.length > 0) {
+    const group = `replay:${next.nextId}`;
+    for (const tool of tools) {
+      next = push(next, {
+        id: next.nextId,
+        kind: "tool",
+        label: `${tool.name}()`,
+        name: tool.name,
+        ok: tool.ok,
+        detail: tool.detail,
+        output: tool.output,
+        group,
+      });
+    }
+  }
+  return next;
+}
+
 /** Tool name from a `name(arg)` chip, for events that carry no explicit name. */
 function labelName(label: string): string {
   const i = label.indexOf("(");
@@ -172,30 +214,33 @@ export function applyUiEvent(
         nextTranscript = push(nextTranscript, bareAssistant(nextTranscript.nextId, live.assistant));
         nextLive = { ...nextLive, assistant: "" };
       }
+      const runningTool: RunningTool = {
+        id: event.id,
+        label: event.label,
+        name: event.name ?? labelName(event.label),
+        ...(event.group !== undefined ? { group: event.group } : {}),
+      };
       return {
         transcript: nextTranscript,
-        live: {
-          ...nextLive,
-          tools: [
-            ...nextLive.tools,
-            { id: event.id, label: event.label, name: event.name ?? labelName(event.label) },
-          ],
-        },
+        live: { ...nextLive, tools: [...nextLive.tools, runningTool] },
       };
     }
 
     case "tool-end": {
       const running = live.tools.find((t) => t.id === event.id);
       const label = running?.label ?? "tool";
+      const toolItem: TranscriptItem = {
+        id: transcript.nextId,
+        kind: "tool",
+        label,
+        name: event.name ?? running?.name ?? labelName(label),
+        ok: event.ok,
+        detail: event.detail,
+        output: event.output ?? event.detail,
+        ...(running?.group !== undefined ? { group: running.group } : {}),
+      };
       return {
-        transcript: push(transcript, {
-          id: transcript.nextId,
-          kind: "tool",
-          label,
-          name: event.name ?? running?.name ?? labelName(label),
-          ok: event.ok,
-          detail: event.detail,
-        }),
+        transcript: push(transcript, toolItem),
         live: { ...live, tools: live.tools.filter((t) => t.id !== event.id) },
       };
     }
@@ -228,22 +273,13 @@ export function applyUiEvent(
       return { transcript, live };
 
     case "replay": {
-      // Resume-context seed: append user/assistant entries as finalized items
-      // with empty model/time (these lines pre-date the current session and
-      // therefore carry no footer metadata). Persisted reasoning goes into a
-      // collapsed thinking item before its assistant line.
-      let next = transcript;
-      for (const entry of event.entries) {
-        if (entry.role === "assistant" && entry.reasoning) {
-          next = pushThinking(next, entry.reasoning);
-        }
-        const item: TranscriptItem =
-          entry.role === "user"
-            ? { id: next.nextId, kind: "user", text: entry.text }
-            : { id: next.nextId, kind: "assistant", text: entry.text, model: "", time: "" };
-        next = push(next, item);
-      }
-      return { transcript: next, live };
+      // Resume-context seed: user/assistant entries become finalized items
+      // with empty model/time (they pre-date the current session), reasoning
+      // becomes a thinking item, and attached tools become grouped tool rows.
+      return {
+        transcript: event.entries.reduce(appendReplayEntry, transcript),
+        live,
+      };
     }
 
     case "clear":

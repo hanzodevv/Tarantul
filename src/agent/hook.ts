@@ -12,6 +12,8 @@ export interface ToolEvent {
   readonly status: string;
   /** Short human-readable detail (result excerpt or error message). */
   readonly detail: string;
+  /** Full tool result text for expandable UIs (newlines preserved). */
+  readonly output?: string;
 }
 
 // ---------------------------------------------------------------------------

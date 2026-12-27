@@ -445,6 +445,7 @@ export class AgentRunner {
         name: tc.name,
         status: "error",
         detail: "repeated external lookup blocked",
+        output: lookupError,
       };
       return {
         result: lookupError + HINT,
@@ -475,6 +476,7 @@ export class AgentRunner {
         name: tc.name,
         status: "error",
         detail: prepError.split(": ").slice(-1)[0]!.substring(0, 120),
+        output: prepError,
       };
       return {
         result: prepError + HINT,
@@ -497,6 +499,7 @@ export class AgentRunner {
         name: tc.name,
         status: "error",
         detail: String(err).replace(/\n/g, " ").trim().substring(0, 120),
+        output: msg,
       };
       return {
         result: msg,
@@ -511,6 +514,7 @@ export class AgentRunner {
         name: tc.name,
         status: "error",
         detail: rawResult.replace(/\n/g, " ").trim().substring(0, 120),
+        output: clipToolOutput(rawResult, spec.maxToolResultChars),
       };
       return {
         result: rawResult + HINT,
@@ -524,6 +528,7 @@ export class AgentRunner {
       name: tc.name,
       status: "ok",
       detail: detail.length > 120 ? detail.substring(0, 120) + "..." : detail,
+      output: clipToolOutput(toolOutputText(rawResult), spec.maxToolResultChars),
     };
     return { result: rawResult, event, error: null };
   }
@@ -557,6 +562,42 @@ export class AgentRunner {
 // ---------------------------------------------------------------------------
 // Module-level helpers (no allocation if unused)
 // ---------------------------------------------------------------------------
+
+/** Human-readable tool result text preserving newlines for expandable tool rows. */
+function toolOutputText(value: unknown): string {
+  if (value === null || value === undefined) return "(empty)";
+  if (typeof value === "string") return value.length > 0 ? value : "(empty)";
+  if (Array.isArray(value)) {
+    const parts: string[] = [];
+    let onlyText = value.length > 0;
+    for (const item of value) {
+      if (typeof item === "string") {
+        parts.push(item);
+        continue;
+      }
+      if (typeof item === "object" && item !== null) {
+        const block = item as Record<string, unknown>;
+        if (block["type"] === "text" && typeof block["text"] === "string") {
+          parts.push(block["text"]);
+          continue;
+        }
+      }
+      onlyText = false;
+      break;
+    }
+    if (onlyText) return parts.join("\n") || "(empty)";
+  }
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function clipToolOutput(text: string, maxChars: number): string {
+  if (maxChars <= 0 || text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}\n... (truncated)`;
+}
 
 function normalizeUsage(usage: Record<string, number> | undefined): Record<string, number> {
   if (!usage) return {};

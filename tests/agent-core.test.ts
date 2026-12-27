@@ -12,7 +12,12 @@ import { AgentRunner } from "../src/agent/runner.js";
 import { AgentHook, CompositeHook } from "../src/agent/hook.js";
 import type { AgentHookContext, ToolEvent } from "../src/agent/hook.js";
 import { ToolRegistry } from "../src/agent/tools/registry.js";
-import type { LLMProvider, ChatOptions, LLMResponse } from "../src/providers/base.js";
+import type {
+  LLMProvider,
+  ChatOptions,
+  LLMResponse,
+  ToolCallRequest,
+} from "../src/providers/base.js";
 import { SystemPromptCache, buildMessages } from "../src/agent/context.js";
 
 // ---------------------------------------------------------------------------
@@ -264,6 +269,17 @@ describe("AgentRunner", () => {
       },
     ]);
 
+    const toolEndEvents: ToolEvent[] = [];
+    class CaptureToolHook extends AgentHook {
+      override async onToolEnd(
+        _ctx: AgentHookContext,
+        _tc: ToolCallRequest,
+        event: ToolEvent,
+      ): Promise<void> {
+        toolEndEvents.push(event);
+      }
+    }
+
     const runner = new AgentRunner(provider as unknown as LLMProvider);
     const result = await runner.run({
       initialMessages: [
@@ -274,11 +290,19 @@ describe("AgentRunner", () => {
       model: "mock-model",
       maxIterations: 5,
       maxToolResultChars: 4000,
+      hook: new CaptureToolHook(),
     });
 
     expect(result.finalContent).toBe("The echo returned: echo: hello");
     expect(result.toolsUsed).toContain("echo");
     expect(result.stopReason).toBe("completed");
+    expect(toolEndEvents).toHaveLength(1);
+    expect(toolEndEvents[0]).toMatchObject({
+      name: "echo",
+      status: "ok",
+      detail: "echo: hello",
+      output: "echo: hello",
+    });
   });
 
   it("hits max iterations when tool calls never end", async () => {

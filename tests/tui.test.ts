@@ -21,6 +21,7 @@ import {
 } from "../src/cli/tui/keymap.js";
 import { inlineSpans, parseMarkdown, stripEmoji } from "../src/cli/tui/markdown.js";
 import { PALETTE_ITEMS, filterPalette, fuzzyScore } from "../src/cli/tui/palette.js";
+import { buildReplayEntries } from "../src/cli/tui/replay.js";
 import {
   answerPermission,
   askModal,
@@ -471,6 +472,30 @@ describe("store", () => {
     store.dispose();
   });
 
+  it("seeds replay entries with grouped tool rows", () => {
+    const state = createInitialState({
+      entries: [
+        {
+          role: "assistant",
+          text: "",
+          tools: [
+            { name: "read_file", ok: true, detail: "a", output: "full a" },
+            { name: "read_file", ok: false, detail: "b", output: "Error: b" },
+          ],
+        },
+      ],
+      history: [],
+    });
+    expect(state.transcript.items.map((item) => item.kind)).toEqual(["tool", "tool"]);
+    const first = state.transcript.items[0]!;
+    const second = state.transcript.items[1]!;
+    const group = (first as { group?: string }).group;
+    expect(group).toBeDefined();
+    expect((second as { group?: string }).group).toBe(group);
+    expect(first).toMatchObject({ name: "read_file", output: "full a", ok: true });
+    expect(second).toMatchObject({ name: "read_file", output: "Error: b", ok: false });
+  });
+
   it("alert events become toasts and never enter the transcript", () => {
     const store = createTuiStore({ entries: [], history: [] });
     store.pushEvent({ t: "alert", text: "No saved sessions yet.", tone: "info" });
@@ -576,6 +601,118 @@ describe("TuiHook reasoning", () => {
     ]);
     // resuming=true does not close the assistant block yet.
     expect(events.some((event) => event.t === "assistant-end")).toBe(false);
+  });
+});
+
+describe("TuiHook tools", () => {
+  it("tags tool starts with the iteration group and forwards full output", async () => {
+    const bridge = new UiBridge();
+    const events: UiEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    const hook = new TuiHook(bridge, "claude-sonnet");
+    const ctx = { iteration: 2, messages: [] };
+    const tc = { id: "c1", name: "read_file", arguments: { path: "notes.md" } };
+    await hook.onToolStart(ctx, tc);
+    await hook.onToolEnd(ctx, tc, {
+      name: "read_file",
+      status: "ok",
+      detail: "short",
+      output: "line 1\nline 2",
+    });
+    expect(events.find((event) => event.t === "tool-start")).toMatchObject({
+      t: "tool-start",
+      name: "read_file",
+      group: "iter:2",
+    });
+    expect(events.find((event) => event.t === "tool-end")).toMatchObject({
+      t: "tool-end",
+      name: "read_file",
+      ok: true,
+      detail: "short",
+      output: "line 1\nline 2",
+    });
+  });
+});
+
+describe("replay builder", () => {
+  it("carries assistant text, reasoning and matched tool results", () => {
+    const entries = buildReplayEntries([
+      { role: "user", content: "look" },
+      {
+        role: "assistant",
+        content: null,
+        reasoning_content: "plan the reads",
+        tool_calls: [
+          { id: "c1", type: "function", function: { name: "read_file", arguments: "{}" } },
+          { id: "c2", type: "function", function: { name: "read_file", arguments: "{}" } },
+        ],
+      },
+      { role: "tool", tool_call_id: "c1", name: "read_file", content: "line 1\nline 2" },
+      { role: "tool", tool_call_id: "c2", name: "read_file", content: "Error: denied" },
+      { role: "assistant", content: "done" },
+    ]);
+    expect(entries).toHaveLength(3);
+    expect(entries[0]).toEqual({ role: "user", text: "look" });
+    const turn = entries[1]!;
+    expect(turn.role).toBe("assistant");
+    expect(turn.text).toBe("");
+    expect(turn.reasoning).toBe("plan the reads");
+    expect(turn.tools).toEqual([
+      { name: "read_file", ok: true, detail: "line 1 line 2", output: "line 1\nline 2" },
+      { name: "read_file", ok: false, detail: "Error: denied", output: "Error: denied" },
+    ]);
+    expect(entries[2]).toEqual({ role: "assistant", text: "done" });
+  });
+
+  it("supports reasoning_details, thinking_blocks and array tool content, and limits entries", () => {
+    const entries = buildReplayEntries(
+      [
+        {
+          role: "assistant",
+          content: "answer",
+          reasoning_details: [{ type: "reasoning.text", text: "details thought" }],
+          tool_calls: [{ id: "c1", type: "function", function: { name: "read_file" } }],
+        },
+        {
+          role: "tool",
+          tool_call_id: "c1",
+          content: [{ type: "text", text: "array output" }],
+        },
+        {
+          role: "assistant",
+          content: "final",
+          thinking_blocks: [{ type: "thinking", thinking: "block thought" }],
+        },
+      ],
+      1,
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toEqual({
+      role: "assistant",
+      text: "final",
+      reasoning: "block thought",
+    });
+    const all = buildReplayEntries([
+      {
+        role: "assistant",
+        content: "answer",
+        reasoning_details: [{ type: "reasoning.text", text: "details thought" }],
+        tool_calls: [{ id: "c1", type: "function", function: { name: "read_file" } }],
+      },
+      { role: "tool", tool_call_id: "c1", content: [{ type: "text", text: "array output" }] },
+      {
+        role: "assistant",
+        content: "final",
+        thinking_blocks: [{ type: "thinking", thinking: "block thought" }],
+      },
+    ]);
+    expect(all[0]).toMatchObject({
+      role: "assistant",
+      text: "answer",
+      reasoning: "details thought",
+      tools: [{ name: "read_file", ok: true, detail: "array output", output: "array output" }],
+    });
+    expect(all[1]?.reasoning).toBe("block thought");
   });
 });
 

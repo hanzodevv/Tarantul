@@ -11,7 +11,19 @@ export type TranscriptItem =
   | { id: number; kind: "user"; text: string }
   | { id: number; kind: "thinking"; text: string }
   | { id: number; kind: "assistant"; text: string; model: string; time: string }
-  | { id: number; kind: "tool"; label: string; name: string; ok: boolean; detail: string }
+  | {
+      id: number;
+      kind: "tool";
+      label: string;
+      name: string;
+      ok: boolean;
+      /** Short one-line summary (used when no full output was captured). */
+      detail: string;
+      /** Full result text shown when the tool row is expanded. */
+      output?: string;
+      /** Parallel-batch id; consecutive tool items with the same group collapse into one block. */
+      group?: string;
+    }
   | { id: number; kind: "notice"; text: string; tone: "info" | "error" };
 
 /** A tool call currently executing (shown live, before it is finalized). */
@@ -21,6 +33,8 @@ export interface RunningTool {
   label: string;
   /** Raw tool name, e.g. "memory_search". */
   name: string;
+  /** Parallel-batch id shared by tool calls from the same model iteration. */
+  group?: string;
 }
 
 /** User's answer to a permission prompt. Emitted at the main.ts call site. */
@@ -63,12 +77,22 @@ export interface SelectorSpec {
   selectedIndex?: number;
 }
 
+/** A persisted tool result attached to a replayed assistant turn. */
+export interface ReplayTool {
+  name: string;
+  ok: boolean;
+  detail: string;
+  output: string;
+}
+
 /** One replayed transcript line when resuming a session. */
 export interface ReplayEntry {
   role: "user" | "assistant";
   text: string;
   /** Persisted model reasoning for an assistant line, when present. */
   reasoning?: string;
+  /** Tool results produced by this assistant turn (replayed as tool rows). */
+  tools?: ReplayTool[];
 }
 
 /** Events the turn runner pushes to the UI via {@link UiBridge}. */
@@ -76,8 +100,15 @@ export type UiEvent =
   | { t: "assistant-delta"; text: string }
   | { t: "reasoning-delta"; text: string }
   | { t: "assistant-end"; model: string }
-  | { t: "tool-start"; id: string; label: string; name?: string }
-  | { t: "tool-end"; id: string; ok: boolean; detail: string; name?: string }
+  | { t: "tool-start"; id: string; label: string; name?: string; group?: string }
+  | {
+      t: "tool-end";
+      id: string;
+      ok: boolean;
+      detail: string;
+      output?: string;
+      name?: string;
+    }
   | { t: "notice"; text: string; tone: "info" | "error" }
   /** Transient command/action message shown as a toast, never in the transcript. */
   | { t: "alert"; text: string; tone: "info" | "error" }

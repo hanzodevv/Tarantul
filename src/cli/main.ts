@@ -40,7 +40,6 @@ import {
 } from "../config/schema.js";
 import { SettingsController } from "../config/settings.js";
 import { CronService } from "../cron/service.js";
-import { reasoningDetailsText } from "../providers/base.js";
 import { createProvider } from "../providers/factory.js";
 import { type Session, SessionManager } from "../session/manager.js";
 import { BUILTIN_SKILLS_DIR, SkillsLoader } from "../skills/index.js";
@@ -60,8 +59,9 @@ import { ansi, printProgress, printResponse, styled } from "./render.js";
 import { CliHistory, readStdin } from "./repl.js";
 import { TuiHook } from "./tui/TuiHook.js";
 import type { ModelChoice, ProviderChoice, SessionChoice } from "./tui/actions.js";
+import { buildReplayEntries } from "./tui/replay.js";
 import { isTuiAvailable, mountTui } from "./tui/run.js";
-import type { PermDecision, ReplayEntry } from "./tui/types.js";
+import type { PermDecision } from "./tui/types.js";
 import { UiBridge } from "./tui/types.js";
 import { runOnboardingTui } from "./tui/views/onboard.js";
 
@@ -754,47 +754,10 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     }
   }
 
-  // Persisted reasoning for an assistant session message, when present.
-  function reasoningFromMessage(m: Record<string, unknown>): string | null {
-    const rc = m["reasoning_content"];
-    if (typeof rc === "string" && rc.trim().length > 0) return rc;
-    const details = m["reasoning_details"];
-    if (Array.isArray(details)) {
-      const text = reasoningDetailsText(
-        details.filter(
-          (item): item is Record<string, unknown> =>
-            typeof item === "object" && item !== null && !Array.isArray(item),
-        ),
-      );
-      if (text) return text;
-    }
-    const blocks = m["thinking_blocks"];
-    if (!Array.isArray(blocks)) return null;
-    const parts: string[] = [];
-    for (const block of blocks) {
-      if (typeof block !== "object" || block === null) continue;
-      const thinking = (block as Record<string, unknown>)["thinking"];
-      if (typeof thinking === "string" && thinking.length > 0) parts.push(thinking);
-    }
-    return parts.length > 0 ? parts.join("\n\n") : null;
-  }
-
-  // Last N user/assistant lines of a session, for resume-context replay.
-  function buildReplay(session: Session, limit = 10): ReplayEntry[] {
-    return session.messages
-      .filter(
-        (m) =>
-          (m["role"] === "user" || m["role"] === "assistant") &&
-          typeof m["content"] === "string" &&
-          (m["content"] as string).trim() !== "",
-      )
-      .slice(-limit)
-      .map((m) => {
-        const role = m["role"] as "user" | "assistant";
-        const text = m["content"] as string;
-        const reasoning = role === "assistant" ? reasoningFromMessage(m) : null;
-        return reasoning ? { role, text, reasoning } : { role, text };
-      });
+  // Last N user/assistant turns of a session (with reasoning and tool results)
+  // for resume-context replay.
+  function buildReplay(session: Session, limit = 10) {
+    return buildReplayEntries(session.messages, limit);
   }
 
   // --- session / model cores: exposed to the TUI through TuiActions ---

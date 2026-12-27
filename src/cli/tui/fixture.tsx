@@ -49,6 +49,7 @@ function finishStop(bridge: UiBridge, pendingTool: { id: string; name: string } 
       name: pendingTool.name,
       ok: false,
       detail: "cancelled",
+      output: "cancelled",
     });
   }
   bridge.emitEvent({ t: "assistant-end", model: "claude-sonnet" });
@@ -75,6 +76,7 @@ async function playTurn(bridge: UiBridge): Promise<void> {
     id: pendingTool.id,
     label: "memory_search(notes)",
     name: pendingTool.name,
+    group: "iter:0",
   });
   bridge.emitEvent({ t: "busy", value: true, label: "Working…" });
   await sleep(600);
@@ -85,6 +87,27 @@ async function playTurn(bridge: UiBridge): Promise<void> {
     name: pendingTool.name,
     ok: true,
     detail: "notes/Tarantul Engine.md",
+    output: "Found 3 notes:\n- Tarantul Engine.md\n- Qwythos.md\n- TUI notes.md",
+  });
+  pendingTool = null;
+
+  pendingTool = { id: "t1", name: "read_file" };
+  bridge.emitEvent({
+    t: "tool-start",
+    id: pendingTool.id,
+    label: "read_file(notes/Tarantul Engine.md)",
+    name: pendingTool.name,
+    group: "iter:0",
+  });
+  await sleep(350);
+  if (stopRequested) return finishStop(bridge, pendingTool);
+  bridge.emitEvent({
+    t: "tool-end",
+    id: pendingTool.id,
+    name: pendingTool.name,
+    ok: true,
+    detail: "reading notes.md",
+    output: DEMO_CONTENT,
   });
   pendingTool = null;
 
@@ -96,12 +119,13 @@ async function playTurn(bridge: UiBridge): Promise<void> {
   if (stopRequested) return finishStop(bridge, pendingTool);
   bridge.emitEvent({ t: "assistant-end", model: "claude-sonnet" });
 
-  pendingTool = { id: "t1", name: "web_fetch" };
+  pendingTool = { id: "t2", name: "web_fetch" };
   bridge.emitEvent({
     t: "tool-start",
     id: pendingTool.id,
     label: "web_fetch(url)",
     name: pendingTool.name,
+    group: "iter:1",
   });
   await sleep(300);
   if (stopRequested) return finishStop(bridge, pendingTool);
@@ -111,6 +135,7 @@ async function playTurn(bridge: UiBridge): Promise<void> {
     name: pendingTool.name,
     ok: false,
     detail: "request timed out",
+    output: "request timed out",
   });
   bridge.emitEvent({ t: "busy", value: false });
 }
@@ -326,7 +351,30 @@ async function main(): Promise<void> {
       currentKey = key;
       pendingSummary = false;
       bridge.emitEvent({ t: "clear" });
-      bridge.emitEvent({ t: "replay", entries: [{ role: "user", text: target.title }] });
+      bridge.emitEvent({
+        t: "replay",
+        entries: [
+          { role: "user", text: target.title },
+          {
+            role: "assistant",
+            text: "Restored from session history with its tool calls.",
+            tools: [
+              {
+                name: "read_file",
+                ok: true,
+                detail: "reading restored notes",
+                output: DEMO_CONTENT,
+              },
+              {
+                name: "read_file",
+                ok: false,
+                detail: "permission denied: /etc/shadow",
+                output: "Error: permission denied: /etc/shadow",
+              },
+            ],
+          },
+        ],
+      });
       bridge.emitEvent({ t: "alert", text: `Resumed: ${target.title}`, tone: "info" });
     },
     deleteSession: async (key) => {

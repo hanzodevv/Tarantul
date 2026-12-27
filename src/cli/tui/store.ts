@@ -3,6 +3,7 @@ import { STREAM_FLUSH_MS } from "./keymap.js";
 import {
   type LiveSlice,
   type TranscriptSlice,
+  appendReplayEntry,
   applyUiEvent,
   initialLiveSlice,
   initialTranscriptSlice,
@@ -116,21 +117,13 @@ export interface TuiInit {
 const EMPTY_PALETTE: PaletteState = { open: false, query: "", index: 0 };
 
 export function createInitialState(init: TuiInit): TuiState {
-  const items: TranscriptItem[] = [];
-  let nextId = 1;
-  for (const entry of init.entries) {
-    if (entry.role === "assistant" && entry.reasoning) {
-      items.push({ id: nextId++, kind: "thinking", text: entry.reasoning });
-    }
-    items.push(
-      entry.role === "user"
-        ? { id: nextId++, kind: "user", text: entry.text }
-        : { id: nextId++, kind: "assistant", text: entry.text, model: "", time: "" },
-    );
-  }
+  const transcript = init.entries.reduce(
+    (acc, entry) => appendReplayEntry(acc, entry),
+    initialTranscriptSlice(1, []),
+  );
   return {
     view: init.view ?? { kind: "chat" },
-    transcript: initialTranscriptSlice(nextId, items),
+    transcript,
     live: initialLiveSlice,
     busySince: null,
     model: init.model ?? "",

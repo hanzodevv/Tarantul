@@ -71,7 +71,7 @@ export class TuiHook extends AgentHook {
     if (!opts.resuming) this.bridge.emitEvent({ t: "assistant-end", model: this.model });
   }
 
-  override async onToolStart(_ctx: AgentHookContext, tc: ToolCallRequest): Promise<void> {
+  override async onToolStart(ctx: AgentHookContext, tc: ToolCallRequest): Promise<void> {
     const id = `t${this.toolSeq++}`;
     this.idFor.set(tc, id);
     this.bridge.emitEvent({
@@ -79,6 +79,7 @@ export class TuiHook extends AgentHook {
       id,
       label: toolCallLabel(tc.name, tc.arguments),
       name: tc.name,
+      group: `iter:${ctx.iteration}`,
     });
     this.bridge.emitEvent({ t: "busy", value: true, label: "Working…" });
   }
@@ -90,12 +91,14 @@ export class TuiHook extends AgentHook {
   ): Promise<void> {
     const id = this.idFor.get(tc) ?? `t${this.toolSeq}`;
     this.idFor.delete(tc);
+    const output = event.output;
     this.bridge.emitEvent({
       t: "tool-end",
       id,
       name: tc.name,
       ok: event.status === "ok",
       detail: event.detail ?? "",
+      ...(output !== undefined ? { output } : {}),
     });
   }
 }

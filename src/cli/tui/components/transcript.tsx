@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/react */
-import type { ScrollBoxRenderable } from "@opentui/core";
+import type { MouseEvent as OtuiMouseEvent, ScrollBoxRenderable } from "@opentui/core";
 import { type RefObject, memo, useEffect, useMemo, useState } from "react";
 import { glyphs } from "../glyphs.js";
 import { type MdBlock, type MdColor, type MdSpan, parseMarkdown } from "../markdown.js";
@@ -168,19 +168,37 @@ function AssistantBlock({
   );
 }
 
-/** `[✓] name` + `└ detail`; the whole card turns red when the tool failed. */
-function ToolCard({
-  name,
-  status,
-  detail,
-  dimmed,
-}: {
+interface ToolRow {
+  id: string | number;
   name: string;
   status: "ok" | "err" | "run";
-  detail?: string;
-  dimmed: boolean;
-}) {
+  output?: string | undefined;
+}
+
+type ToolTranscriptItem = Extract<TranscriptItem, { kind: "tool" }>;
+
+type TranscriptBlock =
+  | { kind: "item"; item: TranscriptItem }
+  | { kind: "tool-group"; id: number; tools: ToolRow[] };
+
+function toToolRow(item: ToolTranscriptItem): ToolRow {
+  return {
+    id: item.id,
+    name: item.name,
+    status: item.ok ? "ok" : "err",
+    output: item.output ?? item.detail,
+  };
+}
+
+/**
+ * Collapsible tool row: `▸ [✓] read_file` by default; clicking expands the
+ * full result text. Failed rows turn error-colored.
+ */
+function ToolCard({ name, status, output, dimmed }: ToolRow & { dimmed: boolean }) {
+  const [expanded, setExpanded] = useState(false);
   const failed = status === "err";
+  const running = status === "run";
+  const canExpand = !running && Boolean(output);
   const glyphColor = dimmed
     ? palette.muted
     : status === "ok"
@@ -191,22 +209,126 @@ function ToolCard({
   const labelColor = dimmed ? palette.muted : failed ? palette.error : palette.onSurface;
   const glyph =
     status === "ok" ? `[${glyphs.ok}]` : status === "err" ? `[${glyphs.err}]` : glyphs.run;
+  const arrow = canExpand ? (expanded ? glyphs.chevronDown : glyphs.chevronRight) : " ";
+  const lines = canExpand && expanded ? (output ?? "").split("\n") : [];
+  const contentColor = dimmed ? palette.muted : failed ? palette.error : palette.muted;
 
   return (
-    <box flexDirection="column" flexShrink={0}>
+    <box
+      flexDirection="column"
+      flexShrink={0}
+      onMouseDown={(event: OtuiMouseEvent) => {
+        event.stopPropagation();
+        if (canExpand) setExpanded((value) => !value);
+      }}
+    >
       <text>
+        <span fg={palette.muted}>{`${arrow} `}</span>
         <span fg={glyphColor}>{glyph}</span>
         <span fg={labelColor} attributes={palette.bold}>
           {` ${name}`}
         </span>
       </text>
-      {detail ? (
-        <text fg={dimmed ? palette.muted : failed ? palette.error : palette.muted}>
-          {`  ${glyphs.tree} ${detail}`}
-        </text>
+      {lines.length > 0 ? (
+        <box flexDirection="column" flexShrink={0} paddingLeft={2}>
+          {lines.map((line, i) => (
+            <text key={`${i}:${line}`} fg={contentColor}>
+              {`${i === 0 ? glyphs.tree : " "} ${line.length > 0 ? line : " "}`}
+            </text>
+          ))}
+        </box>
       ) : null}
     </box>
   );
+}
+
+/** Collapsible group of tool calls from one parallel batch. */
+const ToolGroup = memo(function ToolGroup({
+  tools,
+  dimmed,
+}: {
+  tools: readonly ToolRow[];
+  dimmed: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const failedCount = tools.filter((tool) => tool.status === "err").length;
+  const running = tools.some((tool) => tool.status === "run");
+  const arrow = expanded ? glyphs.chevronDown : glyphs.chevronRight;
+  const parts = [`${tools.length} tool call${tools.length === 1 ? "" : "s"}`];
+  if (running) parts.push("running");
+  if (failedCount > 0) parts.push(`${failedCount} failed`);
+  const headerColor = dimmed
+    ? palette.muted
+    : failedCount > 0
+      ? palette.error
+      : running
+        ? palette.secondary
+        : palette.muted;
+
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      <box
+        height={1}
+        onMouseDown={(event: OtuiMouseEvent) => {
+          event.stopPropagation();
+          setExpanded((value) => !value);
+        }}
+      >
+        <text fg={headerColor}>{`${arrow} ${parts.join(" · ")}`}</text>
+      </box>
+      {expanded ? (
+        <box flexDirection="column" flexShrink={0} paddingLeft={2}>
+          {tools.map((tool) => (
+            <ToolCard
+              key={tool.id}
+              id={tool.id}
+              name={tool.name}
+              status={tool.status}
+              output={tool.output}
+              dimmed={dimmed}
+            />
+          ))}
+        </box>
+      ) : null}
+    </box>
+  );
+});
+
+function groupTranscriptItems(items: readonly TranscriptItem[]): TranscriptBlock[] {
+  const blocks: TranscriptBlock[] = [];
+  let i = 0;
+  while (i < items.length) {
+    const current = items[i];
+    if (!current) {
+      i++;
+      continue;
+    }
+    if (current.kind !== "tool") {
+      blocks.push({ kind: "item", item: current });
+      i++;
+      continue;
+    }
+    const tools: ToolRow[] = [toToolRow(current)];
+    let j = i + 1;
+    while (j < items.length) {
+      const next = items[j];
+      if (!next || next.kind !== "tool") break;
+      if (current.group !== undefined) {
+        if (next.group !== current.group) break;
+      } else if (next.group !== undefined) {
+        break;
+      }
+      tools.push(toToolRow(next));
+      j++;
+    }
+    if (tools.length >= 2) {
+      blocks.push({ kind: "tool-group", id: current.id, tools });
+    } else {
+      blocks.push({ kind: "item", item: current });
+    }
+    i = j;
+  }
+  return blocks;
 }
 
 const ItemView = memo(function ItemView({
@@ -225,15 +347,18 @@ const ItemView = memo(function ItemView({
       const meta = item.model ? `${item.model} · ${item.time}` : "";
       return <AssistantBlock text={item.text} meta={meta} dimmed={dimmed} />;
     }
-    case "tool":
+    case "tool": {
+      const row = toToolRow(item);
       return (
         <ToolCard
-          name={item.name}
-          status={item.ok ? "ok" : "err"}
-          detail={item.detail}
+          id={row.id}
+          name={row.name}
+          status={row.status}
+          output={row.output}
           dimmed={dimmed}
         />
       );
+    }
     case "notice":
       return (
         <text fg={dimmed ? palette.muted : item.tone === "error" ? palette.error : palette.muted}>
@@ -246,6 +371,11 @@ const ItemView = memo(function ItemView({
 /** Running tools, streaming reasoning and the assistant text, in that order. */
 function LiveRegion({ live, dimmed }: { live: LiveSlice; dimmed: boolean }) {
   if (live.tools.length === 0 && !live.assistant && !live.reasoning) return null;
+  const runningRows: ToolRow[] = live.tools.map((tool) => ({
+    id: tool.id,
+    name: tool.name,
+    status: "run",
+  }));
   return (
     <box flexDirection="column" flexShrink={0}>
       {live.reasoning ? (
@@ -253,11 +383,20 @@ function LiveRegion({ live, dimmed }: { live: LiveSlice; dimmed: boolean }) {
           <ThinkingBlock text={live.reasoning} />
         </box>
       ) : null}
-      {live.tools.map((tool) => (
-        <box key={tool.id} flexDirection="column" flexShrink={0} marginBottom={1}>
-          <ToolCard name={tool.name} status="run" dimmed={dimmed} />
+      {runningRows.length > 0 ? (
+        <box flexDirection="column" flexShrink={0} marginBottom={1}>
+          {runningRows.length === 1 && runningRows[0] ? (
+            <ToolCard
+              id={runningRows[0].id}
+              name={runningRows[0].name}
+              status="run"
+              dimmed={dimmed}
+            />
+          ) : (
+            <ToolGroup tools={runningRows} dimmed={dimmed} />
+          )}
         </box>
-      ))}
+      ) : null}
       {live.assistant ? (
         <box flexDirection="column" flexShrink={0} marginBottom={1}>
           <AssistantBlock text={live.assistant} meta="" dimmed={dimmed} streaming />
@@ -288,6 +427,7 @@ export const Transcript = memo(function Transcript({
   const live = useTuiSelector(store, (s) => s.live);
   const follow = useTuiSelector(store, (s) => s.follow);
   const items = transcript.items;
+  const blocks = useMemo(() => groupTranscriptItems(items), [items]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-follow on every content change
   useEffect(() => {
@@ -306,16 +446,22 @@ export const Transcript = memo(function Transcript({
           verticalScrollbarOptions: { visible: false },
         }}
       >
-        {items.map((item) => (
-          <box
-            key={item.id}
-            flexDirection="column"
-            flexShrink={0}
-            marginBottom={item.kind === "thinking" ? 0 : 1}
-          >
-            <ItemView item={item} dimmed={dimmed} />
-          </box>
-        ))}
+        {blocks.map((block) =>
+          block.kind === "tool-group" ? (
+            <box key={`group:${block.id}`} flexDirection="column" flexShrink={0} marginBottom={1}>
+              <ToolGroup tools={block.tools} dimmed={dimmed} />
+            </box>
+          ) : (
+            <box
+              key={block.item.id}
+              flexDirection="column"
+              flexShrink={0}
+              marginBottom={block.item.kind === "thinking" ? 0 : 1}
+            >
+              <ItemView item={block.item} dimmed={dimmed} />
+            </box>
+          ),
+        )}
         <LiveRegion live={live} dimmed={dimmed} />
       </scrollbox>
     </box>

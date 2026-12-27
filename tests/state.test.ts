@@ -428,6 +428,68 @@ describe("appSliceReduce — combined transcript+live reducer", () => {
     expect(s.transcript.items[1]).toMatchObject({ kind: "thinking", text: "persisted thought" });
   });
 
+  it("replay attaches tool results with full output and a shared group id", () => {
+    let s = seed();
+    s = appSliceReduce(s, {
+      type: "event",
+      e: {
+        t: "replay",
+        entries: [
+          { role: "user", text: "q" },
+          {
+            role: "assistant",
+            text: "",
+            tools: [
+              { name: "read_file", ok: true, detail: "short", output: "full\nlines" },
+              { name: "read_file", ok: false, detail: "denied", output: "Error: denied" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(s.transcript.items.map((item) => item.kind)).toEqual(["user", "tool", "tool"]);
+    const first = s.transcript.items[1]!;
+    const second = s.transcript.items[2]!;
+    expect(first).toMatchObject({
+      kind: "tool",
+      name: "read_file",
+      ok: true,
+      detail: "short",
+      output: "full\nlines",
+    });
+    expect(second).toMatchObject({ kind: "tool", ok: false, output: "Error: denied" });
+    const group = (first as { group?: string }).group;
+    expect(group).toBeDefined();
+    expect((second as { group?: string }).group).toBe(group);
+  });
+
+  it("tool-start group and tool-end output survive into the transcript item", () => {
+    let t = initialTranscriptSlice(1, []);
+    let l = { ...initialLiveSlice };
+    ({ transcript: t, live: l } = applyUiEvent(t, l, {
+      t: "tool-start",
+      id: "t1",
+      label: "read_file(path)",
+      name: "read_file",
+      group: "iter:0",
+    }));
+    expect(l.tools[0]).toMatchObject({ id: "t1", name: "read_file", group: "iter:0" });
+    ({ transcript: t, live: l } = applyUiEvent(t, l, {
+      t: "tool-end",
+      id: "t1",
+      ok: true,
+      detail: "short",
+      output: "line 1\nline 2",
+    }));
+    expect(t.items[0]).toMatchObject({
+      kind: "tool",
+      name: "read_file",
+      detail: "short",
+      output: "line 1\nline 2",
+      group: "iter:0",
+    });
+  });
+
   it("submit-user pushes a user item and does not touch live", () => {
     let s = seed();
     s = appSliceReduce(s, { type: "submit-user", text: "hello" });
