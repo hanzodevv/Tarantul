@@ -8,6 +8,7 @@ import {
 } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReasoningEffort } from "../../config/schema.js";
 import type { SettingsController } from "../../config/settings.js";
 import type { Session } from "../../session/manager.js";
 import type { SkillsLoader } from "../../skills/index.js";
@@ -441,6 +442,42 @@ export function App(props: TuiProps): ReactNode {
     }
   }, [actions, alert]);
 
+  const applyEffort = useCallback(
+    (effort: ReasoningEffort | null): void => {
+      const result = props.settings.controller.setActiveModelReasoningEffort(effort);
+      if (!result.ok) {
+        alert(result.error, "error");
+        return;
+      }
+      alert(`Reasoning effort: ${effort ?? "none"}`);
+    },
+    [alert, props.settings.controller],
+  );
+
+  const openEffortPicker = useCallback(async (): Promise<void> => {
+    const controller = props.settings.controller;
+    const current = controller.effectiveReasoningEffort();
+    const options: { label: string; value: ReasoningEffort | null }[] = [
+      { label: "none", value: null },
+      ...controller.activeModelReasoningChoices().map((level) => ({ label: level, value: level })),
+    ];
+    const currentIndex = options.findIndex((option) => option.value === current);
+    const picked = await askModal(store, {
+      title: "Reasoning effort",
+      options: options.map((option) => ({
+        label: option.label + (option.value === current ? "  (current)" : ""),
+      })),
+      escResolvesTo: null,
+      accent: "info",
+      selectedIndex: currentIndex >= 0 ? currentIndex : 0,
+      hint: "↑↓ select · enter choose · esc cancel",
+    });
+    if (picked === null) return;
+    const option = options[picked];
+    if (!option) return;
+    applyEffort(option.value);
+  }, [applyEffort, props.settings.controller, store]);
+
   /**
    * Execute one submitted line: slash commands stay out of the transcript and
    * answer through alerts/modals/views; plain chat lines echo and delegate.
@@ -453,6 +490,18 @@ export function App(props: TuiProps): ReactNode {
 
       actions.pushHistory(text);
       store.dispatch({ type: "push-history", line: text });
+
+      // `/effort <level>` sets immediately; bare `/effort` opens the picker.
+      const effortArg = /^\/effort\s+(\S+)\s*$/i.exec(text)?.[1]?.toLowerCase();
+      if (effortArg !== undefined) {
+        if (effortArg === "none" || effortArg === "off") applyEffort(null);
+        else if (effortArg === "low" || effortArg === "medium" || effortArg === "high") {
+          applyEffort(effortArg);
+        } else {
+          alert("Unknown reasoning effort. Use none, low, medium, or high.", "error");
+        }
+        return;
+      }
 
       if (!command) {
         // Unknown slash lines are still command-like (delegated to the router);
@@ -493,9 +542,23 @@ export function App(props: TuiProps): ReactNode {
         case "model":
           void openModelPicker();
           break;
+        case "effort":
+          void openEffortPicker();
+          break;
       }
     },
-    [actions, alert, openDelete, openModelPicker, openSessions, startNewSession, stopTurn, store],
+    [
+      actions,
+      alert,
+      applyEffort,
+      openDelete,
+      openEffortPicker,
+      openModelPicker,
+      openSessions,
+      startNewSession,
+      stopTurn,
+      store,
+    ],
   );
 
   const clearComposer = useCallback((): void => {

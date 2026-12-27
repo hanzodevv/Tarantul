@@ -53,6 +53,14 @@ export const COMMANDS: readonly CommandDef[] = [
     keywords: ["provider"],
   },
   {
+    id: "effort",
+    slash: "/effort",
+    description: "set reasoning effort",
+    aliases: [],
+    local: true,
+    keywords: ["reasoning", "thinking", "effort"],
+  },
+  {
     id: "status",
     slash: "/status",
     description: "model & session status",

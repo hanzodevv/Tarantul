@@ -102,8 +102,27 @@ export class SettingsController {
   }
 
   /** Effective reasoning effort of the active model (per-model override or global default). */
-  effectiveReasoningEffort(): "low" | "medium" | "high" | null {
+  effectiveReasoningEffort(): ReasoningEffort | null {
     return resolveActiveModel(this.cfg).reasoningEffort;
+  }
+
+  private activeModelEntry(): ModelConfig | null {
+    const active = resolveActiveModel(this.cfg);
+    if (!active.provider) return null;
+    const models =
+      (this.cfg.providers as Record<string, ProviderConfig>)[active.provider]?.models ?? [];
+    const bare = bareModelId(active.model);
+    return models.find((m) => m.id === active.model) ?? models.find((m) => m.id === bare) ?? null;
+  }
+
+  /** Reasoning levels available for `/effort`: the active model's variants, else all three. */
+  activeModelReasoningChoices(): ReasoningEffort[] {
+    const entry = this.activeModelEntry();
+    if (entry?.reasoningVariants !== undefined) {
+      const variants = entry.reasoningVariants;
+      return REASONING_EFFORTS.filter((e) => variants.includes(e));
+    }
+    return [...REASONING_EFFORTS];
   }
 
   providerList(): ProviderListEntry[] {
@@ -343,6 +362,37 @@ export class SettingsController {
       };
     }
     this.cfg.agents.defaults.reasoningEffort = v;
+    this.persist();
+    return { ok: true };
+  }
+
+  /**
+   * Set reasoning effort for the active model (`/effort`): the model's
+   * per-model override when it is configured, otherwise the global default.
+   * `null` disables reasoning; `reasoningVariants` constraints are enforced.
+   */
+  setActiveModelReasoningEffort(effort: ReasoningEffort | null): SettingsResult {
+    if (effort !== null && !(REASONING_EFFORTS as readonly string[]).includes(effort)) {
+      return {
+        ok: false,
+        error: `Reasoning effort must be one of: ${REASONING_EFFORTS.join(", ")}, or none.`,
+      };
+    }
+    const entry = this.activeModelEntry();
+    if (!entry) return this.setReasoningEffort(effort);
+    if (
+      effort !== null &&
+      entry.reasoningVariants !== undefined &&
+      !entry.reasoningVariants.includes(effort)
+    ) {
+      const allowed =
+        entry.reasoningVariants.length > 0 ? entry.reasoningVariants.join(", ") : "none";
+      return {
+        ok: false,
+        error: `Reasoning effort "${effort}" is not supported by this model (allowed: ${allowed}).`,
+      };
+    }
+    entry.reasoningEffort = effort;
     this.persist();
     return { ok: true };
   }

@@ -18,6 +18,7 @@ export const PALETTE_ITEMS: readonly PaletteItem[] = [
   { id: "sessions", title: "Switch session", shortcut: "ctrl+o", command: "/sessions" },
   { id: "new", title: "New session", shortcut: "ctrl+n", command: "/new" },
   { id: "model", title: "Change model", shortcut: "/model", command: "/model" },
+  { id: "effort", title: "Reasoning effort", shortcut: "/effort", command: "/effort" },
   { id: "delete", title: "Delete session", shortcut: "/delete", command: "/delete" },
   { id: "settings", title: "Settings", shortcut: "ctrl+,", command: "/settings" },
   { id: "status", title: "Show status", shortcut: "/status", command: "/status" },

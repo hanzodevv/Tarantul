@@ -128,6 +128,7 @@ describe("commands", () => {
       "/sessions",
       "/delete",
       "/model",
+      "/effort",
       "/status",
       "/usage",
       "/settings",
@@ -144,6 +145,7 @@ describe("commands", () => {
   it("finds commands by slash or alias", () => {
     expect(findCommand("/settings")?.id).toBe("settings");
     expect(findCommand("/config")?.id).toBe("settings");
+    expect(findCommand("/effort")?.id).toBe("effort");
     expect(findCommand("  /HELP ")?.id).toBe("help");
     expect(findCommand("hello")).toBeNull();
     expect(findCommand("/nope")).toBeNull();
@@ -155,6 +157,7 @@ describe("commands", () => {
     expect(filterCommands("/new arg").length).toBe(0);
     expect(filterCommands("/").length).toBe(COMMANDS.length);
     expect(filterCommands("/se").map((c) => c.slash)).toEqual(["/sessions", "/settings"]);
+    expect(filterCommands("/ef").map((c) => c.slash)).toEqual(["/effort"]);
     expect(filterCommands("/HE").map((c) => c.slash)).toEqual(["/help"]);
     expect(filterCommands("/zzz").length).toBe(0);
   });
@@ -648,6 +651,7 @@ describe("palette", () => {
   it("exposes the design's hotkeys", () => {
     expect(PALETTE_ITEMS.find((i) => i.id === "sessions")?.shortcut).toBe("ctrl+o");
     expect(PALETTE_ITEMS.find((i) => i.id === "new")?.shortcut).toBe("ctrl+n");
+    expect(PALETTE_ITEMS.find((i) => i.id === "effort")?.shortcut).toBe("/effort");
   });
 });
 

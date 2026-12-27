@@ -206,6 +206,75 @@ describe("SettingsController", () => {
     expect(settings.effectiveReasoningEffort()).toBeNull();
   });
 
+  it("activeModelReasoningChoices / setActiveModelReasoningEffort honor model variants", () => {
+    const cfg = ConfigSchema.parse({
+      agents: {
+        defaults: {
+          provider: "anthropic",
+          model: "claude-sonnet",
+          reasoningEffort: "medium",
+        },
+      },
+      providers: {
+        anthropic: {
+          apiKey: "sk-ant-abcdefgh",
+          models: [
+            { id: "claude-sonnet", reasoningVariants: ["low", "high"] },
+            { id: "claude-haiku" },
+          ],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    expect(settings.activeModelReasoningChoices()).toEqual(["low", "high"]);
+    const rejected = settings.setActiveModelReasoningEffort("medium");
+    expect(rejected.ok).toBe(false);
+    if (rejected.ok) throw new Error("expected rejection");
+    expect(rejected.error).toContain("low, high");
+    expect(settings.effectiveReasoningEffort()).toBe("medium");
+
+    expect(settings.setActiveModelReasoningEffort("high")).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[0]?.reasoningEffort).toBe("high");
+    expect(settings.effectiveReasoningEffort()).toBe("high");
+    expect(loadConfig(configPath).providers.anthropic.models[0]?.reasoningEffort).toBe("high");
+
+    expect(settings.setActiveModelReasoningEffort(null)).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[0]?.reasoningEffort).toBeNull();
+    expect(settings.effectiveReasoningEffort()).toBeNull();
+
+    settings.setActiveModel("anthropic", "claude-haiku");
+    expect(settings.activeModelReasoningChoices()).toEqual(["low", "medium", "high"]);
+    expect(settings.setActiveModelReasoningEffort("low")).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[1]?.reasoningEffort).toBe("low");
+  });
+
+  it("/effort falls back to the global default without a model entry; empty variants allow none only", () => {
+    const cfg = ConfigSchema.parse({
+      agents: { defaults: { provider: "anthropic", model: "ghost" } },
+      providers: {
+        anthropic: {
+          apiKey: "sk-ant-abcdefgh",
+          models: [{ id: "locked", reasoningVariants: [] }],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    expect(settings.setActiveModelReasoningEffort("low")).toEqual({ ok: true });
+    expect(cfg.agents.defaults.reasoningEffort).toBe("low");
+    expect(loadConfig(configPath).agents.defaults.reasoningEffort).toBe("low");
+
+    settings.setActiveModel("anthropic", "locked");
+    expect(settings.activeModelReasoningChoices()).toEqual([]);
+    const blocked = settings.setActiveModelReasoningEffort("low");
+    expect(blocked.ok).toBe(false);
+    if (blocked.ok) throw new Error("expected rejection");
+    expect(blocked.error).toContain("allowed: none");
+    expect(settings.setActiveModelReasoningEffort(null)).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[0]?.reasoningEffort).toBeNull();
+  });
+
   it("overview reflects live mutations", () => {
     const cfg = ConfigSchema.parse({
       providers: { anthropic: { apiKey: "sk-ant-abcdefgh" } },
