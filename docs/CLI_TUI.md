@@ -33,7 +33,7 @@ layout, performance or the agent ↔ UI boundary.
 │ composer (chat only):  ╭────────────────────────────────────────────────╮  │
 │                        │ ❯ draft                                        │  │
 │                        ╰────────────────────────────────────────────────╯  │
-│                                                        model name · click  │
+│                        model [effort] · click opens picker                 │
 ├───────────────────────────────────────────────────────────────────────────┤
 │ status bar:  key hints for the current context (↑↓ select · enter …)      │
 └───────────────────────────────────────────────────────────────────────────┘

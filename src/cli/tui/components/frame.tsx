@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/react */
 import { useTerminalDimensions } from "@opentui/react";
 import { useEffect, useState } from "react";
-import { shortModel } from "../format.js";
+import { modelLabel } from "../format.js";
 import { glyphs } from "../glyphs.js";
 import { type Hint, SPINNER_MS, fitHints, isReducedMotion } from "../keymap.js";
 import { LOGO_LINES } from "../logo.js";
@@ -114,8 +114,14 @@ export function StatusBar({ hints }: { hints: readonly Hint[] }) {
 export function StartView({
   version,
   model,
+  reasoningEffort = null,
   rows,
-}: { version: string; model: string; rows: number }) {
+}: {
+  version: string;
+  model: string;
+  reasoningEffort?: string | null;
+  rows: number;
+}) {
   const showLogo = rows >= 30;
   return (
     <box flexGrow={1} flexDirection="column" justifyContent="center" alignItems="center">
@@ -137,7 +143,7 @@ export function StartView({
         <span fg={palette.primary} attributes={palette.bold}>
           {`v${version}`}
         </span>
-        <span fg={palette.muted}>{` · ${shortModel(model)}`}</span>
+        <span fg={palette.muted}>{` · ${modelLabel(model, reasoningEffort)}`}</span>
       </text>
       <box height={1} />
       <text fg={palette.muted}>memory that sticks: /help, /sessions, /model</text>

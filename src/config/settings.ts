@@ -9,7 +9,13 @@
 
 import { PROVIDERS, findByName } from "../providers/registry.js";
 import { saveConfig } from "./loader.js";
-import { type Config, ConfigSchema, type ProviderConfig, getProviderName } from "./schema.js";
+import {
+  type Config,
+  ConfigSchema,
+  type ProviderConfig,
+  getProviderName,
+  resolveActiveModel,
+} from "./schema.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -80,6 +86,11 @@ export class SettingsController {
       reasoningEffort: d.reasoningEffort,
       workspace: d.workspace,
     };
+  }
+
+  /** Effective reasoning effort of the active model (per-model override or global default). */
+  effectiveReasoningEffort(): "low" | "medium" | "high" | null {
+    return resolveActiveModel(this.cfg).reasoningEffort;
   }
 
   providerList(): ProviderListEntry[] {

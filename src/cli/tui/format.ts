@@ -21,6 +21,12 @@ export function shortModel(model: string): string {
   return i >= 0 ? model.slice(i + 1) : model;
 }
 
+/** Model name with the reasoning effort in brackets when one is set: `claude-sonnet [medium]`. */
+export function modelLabel(model: string, reasoningEffort: string | null = null): string {
+  const name = shortModel(model);
+  return reasoningEffort ? `${name} [${reasoningEffort}]` : name;
+}
+
 /** `12s`, `4m 12s`, `1h 03m`. */
 export function formatUptime(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -40,7 +46,7 @@ function groupDigits(n: number): string {
 export function statusLines(info: StatusInfo): string[] {
   return [
     `tarantul v${info.version}`,
-    `Model: ${shortModel(info.model)}`,
+    `Model: ${modelLabel(info.model, info.reasoningEffort ?? null)}`,
     `Uptime: ${formatUptime(info.uptimeMs)}`,
     `Context window: ${info.contextWindow}`,
     `Session messages: ${info.sessionMessages}`,

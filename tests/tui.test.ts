@@ -5,6 +5,7 @@ import { buildPermissionDiff, diffLines } from "../src/cli/tui/diff.js";
 import {
   formatUptime,
   helpLines,
+  modelLabel,
   shortModel,
   statusLines,
   usageLines,
@@ -164,6 +165,13 @@ describe("format", () => {
     expect(shortModel("openrouter/acme/model")).toBe("acme/model");
   });
 
+  it("appends the reasoning effort in brackets when set", () => {
+    expect(modelLabel("anthropic/claude-sonnet", "medium")).toBe("claude-sonnet [medium]");
+    expect(modelLabel("anthropic/claude-sonnet", "high")).toBe("claude-sonnet [high]");
+    expect(modelLabel("anthropic/claude-sonnet", null)).toBe("claude-sonnet");
+    expect(modelLabel("anthropic/claude-sonnet")).toBe("claude-sonnet");
+  });
+
   it("formats uptime", () => {
     expect(formatUptime(0)).toBe("0s");
     expect(formatUptime(12_000)).toBe("12s");
@@ -199,6 +207,16 @@ describe("format", () => {
       "Context window: default",
       "Session messages: 8",
     ]);
+    expect(
+      statusLines({
+        version: "0.0.1",
+        model: "anthropic/claude-sonnet",
+        reasoningEffort: "high",
+        uptimeMs: 252_000,
+        contextWindow: "default",
+        sessionMessages: 8,
+      })[1],
+    ).toBe("Model: claude-sonnet [high]");
   });
 
   it("builds the /usage block aligned like status-usage.png", () => {

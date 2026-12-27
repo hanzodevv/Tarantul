@@ -187,6 +187,28 @@ describe("SettingsController", () => {
     expect(fired).toBe(0);
   });
 
+  it("effectiveReasoningEffort prefers the active model override over the default", () => {
+    const cfg = ConfigSchema.parse({
+      agents: { defaults: { model: "anthropic/claude-sonnet", reasoningEffort: "medium" } },
+      providers: {
+        anthropic: {
+          apiKey: "sk-ant-abcdefgh",
+          models: [
+            { id: "claude-sonnet", reasoningEffort: "high" },
+            { id: "claude-haiku" },
+          ],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    expect(settings.effectiveReasoningEffort()).toBe("high");
+    settings.setActiveModel("anthropic", "claude-haiku");
+    expect(settings.effectiveReasoningEffort()).toBe("medium");
+    settings.setReasoningEffort(null);
+    expect(settings.effectiveReasoningEffort()).toBeNull();
+  });
+
   it("overview reflects live mutations", () => {
     const cfg = ConfigSchema.parse({
       providers: { anthropic: { apiKey: "sk-ant-abcdefgh" } },

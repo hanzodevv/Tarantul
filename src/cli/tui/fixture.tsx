@@ -161,9 +161,13 @@ async function main(): Promise<void> {
   const cfg = loadConfig(cfgPath);
   cfg.agents.defaults.model = "anthropic/claude-sonnet";
   cfg.agents.defaults.workspace = "/tmp/tarantul-tui-fixture/workspace";
+  cfg.agents.defaults.reasoningEffort = "medium";
   cfg.providers.anthropic.apiKey = "sk-ant-fixture-key-1234567890";
   if (!cfg.providers.anthropic.models.some((m) => m.id === "claude-sonnet")) {
     cfg.providers.anthropic.models.push({ id: "claude-sonnet" });
+  }
+  if (!cfg.providers.anthropic.models.some((m) => m.id === "claude-haiku")) {
+    cfg.providers.anthropic.models.push({ id: "claude-haiku", reasoningEffort: "high" });
   }
   saveConfig(cfg, cfgPath);
   if (!existsSync(cfg.agents.defaults.workspace)) {
@@ -262,6 +266,7 @@ async function main(): Promise<void> {
     status: () => ({
       version: "0.0.1",
       model: `${currentProvider}/${currentModel}`,
+      reasoningEffort: controller.effectiveReasoningEffort(),
       uptimeMs: 252_000,
       contextWindow: "default",
       sessionMessages: 8,

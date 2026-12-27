@@ -3,7 +3,7 @@ import type { TextareaRenderable } from "@opentui/core";
 import { type RefObject, useEffect, useState } from "react";
 import { displayWidth } from "../../render.js";
 import type { CommandDef } from "../commands.js";
-import { shortModel } from "../format.js";
+import { modelLabel } from "../format.js";
 import { glyphs } from "../glyphs.js";
 import { palette } from "../theme.js";
 
@@ -17,6 +17,8 @@ function clampRows(n: number): number {
 export interface ComposerProps {
   textareaRef: RefObject<TextareaRenderable | null>;
   model: string;
+  /** Effective reasoning effort for the active model; shown as `model [effort]`. */
+  reasoningEffort?: string | null;
   focused: boolean;
   /** Enter submitted the draft (Ctrl+J inserts a newline). */
   onSubmit: () => void;
@@ -39,6 +41,7 @@ export interface ComposerProps {
 export function Composer({
   textareaRef,
   model,
+  reasoningEffort = null,
   focused,
   onSubmit,
   onDraft,
@@ -111,7 +114,7 @@ export function Composer({
       >
         {queued > 0 ? <text fg={palette.secondary}>{`queued: ${queued}`}</text> : null}
         <text fg={palette.muted} onMouseDown={() => onModelClick?.()}>
-          {shortModel(model)}
+          {modelLabel(model, reasoningEffort)}
         </text>
       </box>
     </box>

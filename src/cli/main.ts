@@ -990,6 +990,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         return {
           version: VERSION,
           model: modelId,
+          reasoningEffort: active.reasoningEffort,
           uptimeMs: Date.now() - startedAt,
           contextWindow:
             override?.contextWindowTokens !== undefined

@@ -116,6 +116,9 @@ export function App(props: TuiProps): ReactNode {
     }),
   );
   const state = useTuiState(store);
+  // Read from the controller on every render so switching models or editing
+  // the reasoning effort in settings updates the label as soon as chat shows.
+  const reasoningEffort = props.settings.controller.effectiveReasoningEffort();
   const textareaRef = useRef<TextareaRenderable | null>(null);
   const scrollRef = useRef<ScrollBoxRenderable | null>(null);
   const quittingRef = useRef(false);
@@ -789,6 +792,7 @@ export function App(props: TuiProps): ReactNode {
           <Composer
             textareaRef={textareaRef}
             model={state.model}
+            reasoningEffort={reasoningEffort}
             focused
             onSubmit={submitDraft}
             onDraft={handleDraft}
@@ -804,7 +808,12 @@ export function App(props: TuiProps): ReactNode {
       <Header view={viewName} workspace={props.workspace} busySince={state.busySince} />
       {inChat &&
         (empty ? (
-          <StartView version={props.version} model={state.model} rows={height} />
+          <StartView
+            version={props.version}
+            model={state.model}
+            reasoningEffort={reasoningEffort}
+            rows={height}
+          />
         ) : (
           <Transcript store={store} scrollRef={scrollRef} dimmed={modal !== null} />
         ))}
@@ -874,6 +883,7 @@ export function App(props: TuiProps): ReactNode {
         <Composer
           textareaRef={textareaRef}
           model={state.model}
+          reasoningEffort={reasoningEffort}
           focused
           onSubmit={submitDraft}
           onDraft={handleDraft}

@@ -3,6 +3,8 @@ export interface StatusInfo {
   version: string;
   /** Full model id as configured, e.g. `anthropic/claude-opus-4-5`. */
   model: string;
+  /** Effective reasoning effort for the active model, when set. */
+  reasoningEffort?: "low" | "medium" | "high" | null;
   uptimeMs: number;
   /** `default`, or a formatted token count when the model overrides it. */
   contextWindow: string;
