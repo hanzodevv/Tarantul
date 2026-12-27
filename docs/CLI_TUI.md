@@ -194,25 +194,33 @@ does nothing, and Enter is ignored for the first 300 ms.
 ## Thinking blocks
 
 When the model streams reasoning — OpenAI-compatible `reasoning_content` /
-`reasoning` deltas or Anthropic `thinking_delta` events — the TUI shows a
-collapsible `▸ thinking...` block above the answer (or before the tool card for
-a tool-calling iteration). It is collapsed by default; clicking anywhere on the
-block toggles between `▸ thinking...` (hidden) and `▾ thinking...` (its text,
-dimmed and indented).
+`reasoning` / `reasoning_details` deltas or Anthropic `thinking_delta` events —
+the TUI shows a collapsible `▸ thinking...` block above the answer (or before
+the tool card for a tool-calling iteration). It is collapsed by default;
+clicking anywhere on the block toggles between `▸ thinking...` (hidden) and
+`▾ thinking...` (its text, dimmed and indented).
 
 - Providers pass reasoning through `ChatStreamOptions.onReasoningDelta`; the
   runner forwards it to `AgentHook.onReasoning`; `TuiHook` emits
   `{ t: "reasoning-delta", text }` and falls back to
   `responseReasoningText(ctx.response)` when a provider returns
-  `reasoningContent`/`thinkingBlocks` without streaming deltas.
+  `reasoningContent` / `reasoningDetails` / `thinkingBlocks` without streaming
+  deltas.
 - Live reasoning accumulates in `LiveSlice.reasoning` (coalesced with
   assistant deltas in 33 ms frames) and is rendered in the live region; on
   `assistant-end` or `tool-start` it flushes into a `thinking` transcript item
   before the assistant text/tool. Stopping mid-reasoning keeps the partial
   thinking block.
-- Session messages persist `reasoning_content`/`thinking_blocks`; `buildReplay`
-  carries that reasoning into `ReplayEntry.reasoning`, and replaying a session
-  recreates the collapsed thinking items.
+- Session messages persist `reasoning_content`, `reasoning_details`,
+  `thinking_blocks` and provider extras (`thought_signature`, `extra_content`);
+  `buildReplay` carries that reasoning into `ReplayEntry.reasoning`, and
+  replaying a session recreates the collapsed thinking items.
+- Request sanitization in `openai_compat.ts` is provider-aware: reasoning
+  metadata and provider extras are replayed to gateways/reasoning providers
+  (OpenRouter, DeepSeek, MiniMax, Gemini, other gateways) while strict
+  OpenAI-style APIs only receive the base message keys. Nested `tool_calls`
+  metadata (e.g. Gemini `extra_content.google.thought_signature`) always
+  round-trips.
 
 ## Design system
 
