@@ -8,7 +8,7 @@ const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const ALLOWED_MSG_KEYS = new Set(["role", "content", "tool_calls", "tool_call_id", "name"]);
 
 const DEFAULT_OPENROUTER_HEADERS: Record<string, string> = {
-  "HTTP-Referer": "https://github.com/FarkhodovIslom/tarantul",
+  "HTTP-Referer": "https://github.com/hanzodevv/tarantul",
   "X-OpenRouter-Title": "Tarantul",
   "X-OpenRouter-Categories": "cli-agent,personal-agent,coding-agent",
 };

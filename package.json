@@ -7,11 +7,11 @@
   "author": "Islom Farkhodov",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/FarkhodovIslom/Tarantul.git"
+    "url": "git+https://github.com/hanzodevv/Tarantul.git"
   },
-  "homepage": "https://github.com/FarkhodovIslom/Tarantul#readme",
+  "homepage": "https://github.com/hanzodevv/Tarantul#readme",
   "bugs": {
-    "url": "https://github.com/FarkhodovIslom/Tarantul/issues"
+    "url": "https://github.com/hanzodevv/Tarantul/issues"
   },
   "keywords": [
     "ai",

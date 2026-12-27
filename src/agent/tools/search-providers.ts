@@ -29,7 +29,7 @@ export interface SearchProviderOpts {
 }
 
 const USER_AGENT =
-  "Mozilla/5.0 (compatible; tarantul/0.1; +https://github.com/FarkhodovIslom/Tarantul)";
+  "Mozilla/5.0 (compatible; tarantul/0.1; +https://github.com/hanzodevv/Tarantul)";
 
 /** Bun's fetch() accepts an extra `proxy` field beyond standard RequestInit. */
 interface BunFetchInit extends RequestInit {

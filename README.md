@@ -9,7 +9,7 @@ Tarantul is a Bun-native, zero-framework AI assistant that remembers you across 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Bun](https://img.shields.io/badge/Bun-1.0+-black?logo=bun&logoColor=white)](https://bun.sh)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![CI](https://github.com/FarkhodovIslom/Tarantul/actions/workflows/ci.yml/badge.svg)](https://github.com/FarkhodovIslom/Tarantul/actions/workflows/ci.yml)
+[![CI](https://github.com/hanzodevv/Tarantul/actions/workflows/ci.yml/badge.svg)](https://github.com/hanzodevv/Tarantul/actions/workflows/ci.yml)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
 
 </div>
@@ -56,7 +56,7 @@ Most assistants forget everything the moment a conversation ends. Tarantul is bu
 ### Install
 
 ```bash
-git clone https://github.com/FarkhodovIslom/Tarantul.git
+git clone https://github.com/hanzodevv/Tarantul.git
 cd Tarantul
 bun install
 ```
@@ -324,7 +324,7 @@ Tarantul starts as a personal assistant that remembers — and grows into a priv
 - 📚 **Personal RAG** — fold your own documents, notes, and files into the same graph the agent already reasons over.
 - 🤖 **Collaborating sub-agents** — specialized agents that share one memory graph and hand off tasks to each other.
 
-Have an idea that fits this direction? [Open an issue](https://github.com/FarkhodovIslom/Tarantul/issues) — let's build it.
+Have an idea that fits this direction? [Open an issue](https://github.com/hanzodevv/Tarantul/issues) — let's build it.
 
 ---
 

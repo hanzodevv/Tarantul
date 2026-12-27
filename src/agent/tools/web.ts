@@ -16,7 +16,7 @@ const MAX_FETCH_BYTES = 2_000_000;
 const MAX_OUTPUT_CHARS = 20_000;
 const FETCH_TIMEOUT_MS = 20_000;
 const USER_AGENT =
-  "Mozilla/5.0 (compatible; tarantul/0.1; +https://github.com/FarkhodovIslom/Tarantul)";
+  "Mozilla/5.0 (compatible; tarantul/0.1; +https://github.com/hanzodevv/Tarantul)";
 
 /** Bun's fetch() accepts an extra `proxy` field beyond the standard RequestInit. */
 interface BunFetchInit extends RequestInit {
