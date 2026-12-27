@@ -1,10 +1,12 @@
 /** @jsxImportSource @opentui/react */
 import type { MouseEvent as OtuiMouseEvent, ScrollBoxRenderable } from "@opentui/core";
+import { useTerminalDimensions } from "@opentui/react";
 import { type RefObject, memo, useEffect, useMemo, useState } from "react";
 import { glyphs } from "../glyphs.js";
 import { type MdBlock, type MdColor, type MdSpan, parseMarkdown } from "../markdown.js";
 import type { LiveSlice } from "../state.js";
 import { type TuiStore, useTuiSelector } from "../store.js";
+import { layoutTable } from "../table.js";
 import { type ColorInput, palette } from "../theme.js";
 import type { TranscriptItem } from "../types.js";
 
@@ -83,6 +85,21 @@ function CodeBlock({ block, dimmed }: { block: CodeBlockData; dimmed: boolean })
   );
 }
 
+type TableBlockData = Extract<MdBlock, { kind: "table" }>;
+
+/** GFM table drawn with box borders, wrapped to the terminal width. */
+function TableBlock({ block, dimmed }: { block: TableBlockData; dimmed: boolean }) {
+  const { width } = useTerminalDimensions();
+  const lines = useMemo(() => layoutTable(block, Math.max(20, width - 6)), [block, width]);
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      {lines.map((spans, i) => (
+        <SpanLine key={`${i}:${spans[0]?.text ?? ""}`} spans={spans} dimmed={dimmed} />
+      ))}
+    </box>
+  );
+}
+
 function Markdown({
   text,
   dimmed,
@@ -99,6 +116,15 @@ function Markdown({
       {blocks.map((block, i) => {
         if (block.kind === "code") {
           return <CodeBlock key={`${i}:code:${block.lang}`} block={block} dimmed={dimmed} />;
+        }
+        if (block.kind === "table") {
+          return (
+            <TableBlock
+              key={`${i}:table:${block.header[0]?.[0]?.text ?? ""}`}
+              block={block}
+              dimmed={dimmed}
+            />
+          );
         }
         const spans =
           streaming && i === last

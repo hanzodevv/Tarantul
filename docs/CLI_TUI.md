@@ -68,7 +68,8 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/keymap.ts` | Context hint rows, `fitHints`, timings. |
 | `src/cli/tui/theme.ts` | Design tokens (hex sampled from the mockups) + 256/16/`NO_COLOR` resolution. |
 | `src/cli/tui/glyphs.ts` | Unicode glyphs + ASCII fallback (`TARANTUL_ASCII`, `TERM=dumb`). |
-| `src/cli/tui/markdown.ts` | Markdown → blocks/spans (headings, lists, quotes, fences, inline). |
+| `src/cli/tui/markdown.ts` | Markdown → blocks/spans (headings, lists, quotes, fences, GFM tables, inline). |
+| `src/cli/tui/table.ts` | Pure GFM table layout: column sizing, width-aware word wrapping, alignment, box-drawing borders. |
 | `src/cli/tui/diff.ts` | Line diff for the permission card (`write_file` / `edit_file`). |
 | `src/cli/tui/settings/registry.ts` | Declarative settings sections/fields over `SettingsController` (incl. `provider:<name>` detail). |
 | `src/cli/tui/settings/model-wizard.ts` | Pure add/edit model draft, step validation, payload mapping and review rows. |
@@ -76,7 +77,7 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/views/model-wizard.tsx` | Full-screen step-by-step Add/Edit model wizard. |
 | `src/cli/tui/onboarding.ts` | Curated providers + lookups for the wizard. |
 | `src/cli/tui/views/onboard.tsx` | Onboarding view, standalone `OnboardingScreen`, `runOnboardingTui`. |
-| `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live, collapsible thinking blocks, tool groups and expandable tool results), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
+| `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live, collapsible thinking blocks, box-drawn markdown tables, tool groups and expandable tool results), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
 | `src/cli/tui/fixture.tsx` | Scripted demo with no provider/network (`bun run tui:fixture`). |
 | `src/cli/render.ts` | Non-TUI output: `printResponse` / `printProgress` / drag-and-drop markdown ANSI (used by `-m` and pipes). |
 
@@ -210,6 +211,21 @@ end of the transcript with a warning border, `Allow <tool>?`, the command or
 path, a diff for `write_file`/`edit_file` (`+`/`-` on diff backgrounds) and
 Yes / Yes, and don't ask again this session / No. Esc = No, clicking outside
 does nothing, and Enter is ignored for the first 300 ms.
+
+## Markdown tables
+
+GFM pipe tables in assistant replies render as box-drawn tables instead of raw
+`|` lines. `parseMarkdown` recognises a header row containing `|` followed by
+a separator row (`| :--- | ---: |`); cell splitting respects escaped `\|` and
+pipes inside backtick code spans, inline emphasis/code/links are parsed inside
+cells, short rows are padded and extra cells dropped.
+
+`layoutTable` (`tui/table.ts`) is pure layout returning styled span lines:
+columns size to their widest cell and shrink (widest first) to fit the
+terminal width, cells word-wrap while preserving inline styles, alignment comes
+from the separator (`left`/`center`/`right`), headers are bold `primary`, and
+borders are box-drawing glyphs in `muted`. The transcript renders it via
+`TableBlock`, which reads `useTerminalDimensions()` and wraps to `width - 6`.
 
 ## Tool calls
 

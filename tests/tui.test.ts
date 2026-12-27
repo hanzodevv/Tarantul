@@ -19,7 +19,7 @@ import {
   fitHints,
   parseHint,
 } from "../src/cli/tui/keymap.js";
-import { inlineSpans, parseMarkdown, stripEmoji } from "../src/cli/tui/markdown.js";
+import { inlineSpans, parseMarkdown, splitTableRow, stripEmoji } from "../src/cli/tui/markdown.js";
 import { PALETTE_ITEMS, filterPalette, fuzzyScore } from "../src/cli/tui/palette.js";
 import { buildReplayEntries } from "../src/cli/tui/replay.js";
 import {
@@ -29,6 +29,7 @@ import {
   createTuiStore,
   tuiReduce,
 } from "../src/cli/tui/store.js";
+import { layoutTable } from "../src/cli/tui/table.js";
 import { createPalette, detectColorDepth, tokens } from "../src/cli/tui/theme.js";
 import type { SelectorSpec, UiEvent } from "../src/cli/tui/types.js";
 import { UiBridge } from "../src/cli/tui/types.js";
@@ -334,6 +335,83 @@ describe("markdown", () => {
   it("strips emoji from fixed-layout text", () => {
     expect(stripEmoji("🔐 Shell command needs approval")).toBe("Shell command needs approval");
     expect(stripEmoji("plain title")).toBe("plain title");
+  });
+
+  it("parses GFM tables with alignment, inline styles and padding", () => {
+    const blocks = parseMarkdown("| Name | Score |\n| :--- | ---: |\n| **a** | 1 |\n| b |");
+    expect(blocks).toEqual([
+      {
+        kind: "table",
+        align: ["left", "right"],
+        header: [[{ text: "Name" }], [{ text: "Score" }]],
+        rows: [
+          [[{ text: "a", bold: true }], [{ text: "1" }]],
+          [[{ text: "b" }], []],
+        ],
+      },
+    ]);
+
+    const centered = parseMarkdown(
+      "| A | B | C | D |\n| :-: | --- | ---: | --- |\n| 1 | 2 | 3 | 4 |",
+    )[0];
+    if (centered?.kind !== "table") throw new Error("expected table");
+    expect(centered.align).toEqual(["center", null, "right", null]);
+
+    // A pipe line without a separator row stays plain text.
+    expect(parseMarkdown("| a | b |\nplain")).toEqual([
+      { kind: "text", spans: [{ text: "| a | b |" }] },
+      { kind: "text", spans: [{ text: "plain" }] },
+    ]);
+  });
+
+  it("splits table rows respecting escaped pipes and code spans", () => {
+    expect(splitTableRow("| a \\| b | `x | y` | c |")).toEqual(["a | b", "`x | y`", "c"]);
+    expect(splitTableRow("a | b")).toEqual(["a", "b"]);
+    expect(splitTableRow("| only |")).toEqual(["only"]);
+  });
+
+  it("lays out tables with borders, alignment and wrapping", () => {
+    const block = parseMarkdown("| Name | Count |\n| :--- | ---: |\n| Apple | 5 |")[0];
+    if (block?.kind !== "table") throw new Error("expected table");
+    const text = layoutTable(block, 80).map((spans) => spans.map((s) => s.text).join(""));
+    expect(text).toEqual([
+      "┌───────┬───────┐",
+      "│ Name  │ Count │",
+      "├───────┼───────┤",
+      "│ Apple │     5 │",
+      "└───────┴───────┘",
+    ]);
+
+    const centered = parseMarkdown("| Name | Tag |\n| :-: | --- |\n| x | hi |")[0];
+    if (centered?.kind !== "table") throw new Error("expected table");
+    const centeredLines = layoutTable(centered, 80).map((spans) =>
+      spans.map((s) => s.text).join(""),
+    );
+    expect(centeredLines[3]).toBe("│  x   │ hi  │");
+
+    // Header spans are bold and primary; borders are muted.
+    const styled = layoutTable(block, 80);
+    const headerText = styled[1] ?? [];
+    expect(headerText.find((s) => s.text.includes("Name"))).toEqual({
+      text: "Name",
+      bold: true,
+      color: "primary",
+    });
+    expect((styled[0] ?? [])[0]?.color).toBe("muted");
+  });
+
+  it("wraps wide table cells to fit the terminal width", () => {
+    const block = parseMarkdown(
+      "| Tool | Description |\n| --- | --- |\n| read_file | Read a **file and images** from disk |",
+    )[0];
+    if (block?.kind !== "table") throw new Error("expected table");
+    const lines = layoutTable(block, 30);
+    const rendered = lines.map((spans) => spans.map((s) => s.text).join(""));
+    for (const line of rendered) expect(line.length).toBeLessThanOrEqual(30);
+    expect(rendered.join("\n")).toContain("Read a file");
+    expect(rendered.join("\n")).toContain("images");
+    const bold = lines.flat().find((span) => span.bold && span.text.includes("file"));
+    expect(bold).toBeDefined();
   });
 });
 

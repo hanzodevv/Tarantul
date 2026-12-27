@@ -4,8 +4,8 @@
  * stays testable without a renderer.
  *
  * Supports headings, blockquotes, ordered/unordered lists, rules, fenced code
- * blocks (with a language label) and inline code / emphasis / links. A fence
- * that is still streaming stays open, so code lines accumulate correctly.
+ * blocks (with a language label) and GFM pipe tables. A fence that is still
+ * streaming stays open, so code lines accumulate correctly.
  */
 
 export type MdColor =
@@ -26,9 +26,18 @@ export interface MdSpan {
   strike?: boolean;
 }
 
+export type MdAlign = "left" | "center" | "right" | null;
+export type MdTableCell = readonly MdSpan[];
+
 export type MdBlock =
   | { kind: "text"; spans: MdSpan[] }
-  | { kind: "code"; lang: string; lines: readonly string[] };
+  | { kind: "code"; lang: string; lines: readonly string[] }
+  | {
+      kind: "table";
+      header: readonly MdTableCell[];
+      rows: readonly (readonly MdTableCell[])[];
+      align: readonly MdAlign[];
+    };
 
 const FENCE_RE = /^\s*(?:```|~~~)\s*(\S*)/;
 
@@ -44,8 +53,11 @@ export function parseMarkdown(text: string): MdBlock[] {
   const blocks: MdBlock[] = [];
   let fenceLang: string | null = null;
   let codeLines: string[] = [];
+  const lines = text.split("\n");
+  let i = 0;
 
-  for (const line of text.split("\n")) {
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
     const fence = FENCE_RE.exec(line);
     if (fence) {
       if (fenceLang === null) {
@@ -55,18 +67,111 @@ export function parseMarkdown(text: string): MdBlock[] {
         fenceLang = null;
         codeLines = [];
       }
+      i++;
       continue;
     }
     if (fenceLang !== null) {
       codeLines.push(line);
+      i++;
       continue;
     }
+    if (line.includes("|")) {
+      const table = parseTableBlock(lines, i);
+      if (table) {
+        blocks.push(table.block);
+        i = table.next;
+        continue;
+      }
+    }
     blocks.push({ kind: "text", spans: blockLine(line) });
+    i++;
   }
 
   // An unterminated fence (still streaming) still renders what it has.
   if (fenceLang !== null) blocks.push({ kind: "code", lang: fenceLang, lines: codeLines });
   return blocks;
+}
+
+/** Split one GFM table row into trimmed cells, respecting `\|` and code spans. */
+export function splitTableRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("|") && !trimmed.endsWith("\\|")) trimmed = trimmed.slice(0, -1);
+  const cells: string[] = [];
+  let current = "";
+  let inCode = false;
+  let i = 0;
+  while (i < trimmed.length) {
+    const ch = trimmed[i] ?? "";
+    if (ch === "\\" && trimmed[i + 1] === "|") {
+      current += "|";
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      current += ch;
+      i++;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(current.trim());
+      current = "";
+      i++;
+      continue;
+    }
+    current += ch;
+    i++;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableSeparator(line: string): MdAlign[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return null;
+  const cells = splitTableRow(trimmed);
+  if (cells.length === 0) return null;
+  const align: MdAlign[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{1,}:?$/.test(cell)) return null;
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    align.push(left && right ? "center" : right ? "right" : left ? "left" : null);
+  }
+  return align;
+}
+
+function parseTableBlock(
+  lines: readonly string[],
+  start: number,
+): { block: Extract<MdBlock, { kind: "table" }>; next: number } | null {
+  const headerLine = lines[start] ?? "";
+  if (!headerLine.includes("|")) return null;
+  const separatorLine = lines[start + 1];
+  if (separatorLine === undefined) return null;
+  const alignRaw = parseTableSeparator(separatorLine);
+  if (!alignRaw) return null;
+
+  const headerCells = splitTableRow(headerLine);
+  if (headerCells.length === 0) return null;
+  const columns = headerCells.length;
+  const align: MdAlign[] = Array.from({ length: columns }, (_, col) => alignRaw[col] ?? null);
+  const toCell = (raw: string): MdTableCell => inlineSpans(raw.trim());
+  const header = headerCells.map(toCell);
+  const rows: MdTableCell[][] = [];
+
+  let next = start + 2;
+  while (next < lines.length) {
+    const rowLine = lines[next] ?? "";
+    if (rowLine.trim() === "" || !rowLine.includes("|")) break;
+    if (FENCE_RE.test(rowLine)) break;
+    const rawCells = splitTableRow(rowLine);
+    rows.push(Array.from({ length: columns }, (_, col) => toCell(rawCells[col] ?? "")));
+    next++;
+  }
+
+  return { block: { kind: "table", header, rows, align }, next };
 }
 
 /** One non-fenced line: heading, rule, quote, list item, or plain inline. */
