@@ -126,12 +126,12 @@ selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue
 starts a chat turn.
 
 `/effort` sets reasoning effort for the active model: bare `/effort` opens a
-picker with `none` plus the model's allowed levels (`reasoningVariants`, all
-three by default) with the current level marked; `/effort <none|low|medium|high>`
-applies directly. It writes the active model's per-model override when the
-model is configured, otherwise the global `agents.defaults.reasoningEffort`,
-shows `Reasoning effort: <level>` as an alert and refreshes the composer/start/
-status label.
+picker with the model's allowed effort variants (`reasoningVariants`: `none`,
+`low`, `medium`, `high`, `xhigh`, `max`; all six by default) with the current
+level marked; `/effort <none|low|medium|high|xhigh|max>` applies directly. It
+writes the active model's per-model override when the model is configured,
+otherwise the global `agents.defaults.reasoningEffort`, shows `Reasoning
+effort: <level>` as an alert and refreshes the composer/start/status label.
 
 Slash commands are never echoed into the transcript and leave no transcript
 items: local command output (`/help`, `/status`, `/usage`) and command/action
@@ -188,7 +188,7 @@ display name with the technical id as the right-hand detail.
 **Model wizard.** Full-screen overlay (`views/model-wizard.tsx`) with its own
 header/status bar so the settings view keeps its section stack underneath. Steps:
 Model ID (required, unique per provider) → Display name (optional) → Reasoning
-variants (multi-select low/medium/high, space toggles) → Reasoning effort
+variants (multi-select none/low/medium/high/xhigh/max, space toggles) → Reasoning effort
 (`inherit` / `none` / supported variants) → Max tokens → Context window →
 Temperature (blank optional numbers inherit `agents.defaults`) → Review. Esc
 goes back a step (cancels at step 1); errors turn the border to `error` and are
