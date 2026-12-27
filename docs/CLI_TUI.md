@@ -57,8 +57,9 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/run.tsx` | `mountTui()` / `isTuiAvailable()` — mounts the app via `screen.ts`. |
 | `src/cli/tui/screen.ts` | `mountScreen()`: alternate screen, logging silenced, clean destroy (`renderer.closed`). |
 | `src/cli/tui/types.ts` | `UiBridge`, `UiEvent`, `TranscriptItem`, `SelectorSpec`, `PermissionPrompt` — the agent ↔ UI contract. |
-| `src/cli/tui/TuiHook.ts` | `AgentHook` → `UiEvent`s (stream deltas, reasoning deltas, tool start/end with names, busy labels); `didStream`. |
-| `src/cli/tui/state.ts` | Slices (`TranscriptSlice`, `LiveSlice`, `UiSlice`) + `applyUiEvent` reducer + input helpers; live reasoning buffer and thinking items. |
+| `src/cli/tui/TuiHook.ts` | `AgentHook` → `UiEvent`s (stream deltas, reasoning deltas, tool start/end with names, iteration group ids and full output, busy labels); `didStream`. |
+| `src/cli/tui/state.ts` | Slices (`TranscriptSlice`, `LiveSlice`, `UiSlice`) + `applyUiEvent` reducer, `appendReplayEntry`, input helpers; live reasoning buffer, thinking items and tool items/groups. |
+| `src/cli/tui/replay.ts` | `buildReplayEntries`: persisted session messages → replay entries (reasoning, text, matched tool calls/results). |
 | `src/cli/tui/store.ts` | `TuiState` (draft, history, modal queue, permission, message queue, palette, view, toasts), reducers, 33 ms delta coalescing (assistant + reasoning), `askModal` / `answerModal` / `answerPermission`, `useTuiSelector`. |
 | `src/cli/tui/actions.ts` | `TuiActions`: the imperative surface `main.ts` hands to the TUI. |
 | `src/cli/tui/App.tsx` | Frame, views, keymap, overlays, composer wiring, queue drain, model picker flow, leave flow. |
@@ -75,7 +76,7 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/views/model-wizard.tsx` | Full-screen step-by-step Add/Edit model wizard. |
 | `src/cli/tui/onboarding.ts` | Curated providers + lookups for the wizard. |
 | `src/cli/tui/views/onboard.tsx` | Onboarding view, standalone `OnboardingScreen`, `runOnboardingTui`. |
-| `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live, collapsible thinking blocks), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
+| `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live, collapsible thinking blocks, tool groups and expandable tool results), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
 | `src/cli/tui/fixture.tsx` | Scripted demo with no provider/network (`bun run tui:fixture`). |
 | `src/cli/render.ts` | Non-TUI output: `printResponse` / `printProgress` / drag-and-drop markdown ANSI (used by `-m` and pipes). |
 
@@ -93,8 +94,9 @@ permission         ─▶ { t: "permission", prompt }  ─▶ store.permission �
 selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue) ─▶ Modal ─▶ answerModal(index|null)
 ```
 
-- `UiEvent`s are additive: `assistant-delta/end`, `reasoning-delta`, `tool-start/end` (with raw
-  `name`), `notice`, `alert`, `busy`, `replay`, `clear`, plus `permission`.
+- `UiEvent`s are additive: `assistant-delta/end`, `reasoning-delta`,
+  `tool-start/end` (with raw `name`, `group` on start, full `output` on end),
+  `notice`, `alert`, `busy`, `replay`, `clear`, plus `permission`.
 - `main.ts` owns turns (`runTurnTui`), persistence, memory consolidation,
   session switching/deletion and provider rebuilds (`SettingsController`
   hooks); the TUI owns every screen and prompt.
@@ -209,6 +211,28 @@ path, a diff for `write_file`/`edit_file` (`+`/`-` on diff backgrounds) and
 Yes / Yes, and don't ask again this session / No. Esc = No, clicking outside
 does nothing, and Enter is ignored for the first 300 ms.
 
+## Tool calls
+
+Tool rows are collapsed by default: `▸ [✓] read_file` (or `▸ [×] read_file`
+for failures). Clicking a row expands its full result (`ToolEvent.output`,
+newlines preserved, clipped to `maxToolResultChars`); clicking again collapses
+it. `ToolEvent.detail` stays as the 120-character one-line summary used as a
+fallback when no full output exists.
+
+- Parallel tool calls from the same model iteration share a group id
+  (`TuiHook` emits `group: "iter:<n>"` on `tool-start`). Consecutive tool items
+  with the same group render as one collapsible block:
+  `▸ N tool calls[ · running][ · K failed]`, collapsed by default. Expanding
+  the group shows its individually collapsed tool rows. A single tool call
+  renders standalone (no group wrapper).
+- Running tools live in the live region (grouped while more than one runs) and
+  become regular tool rows/groups when they finish.
+- Session resume: `buildReplayEntries()` (`tui/replay.ts`) matches each
+  persisted assistant message's `tool_calls` with its `role: "tool"` results
+  and attaches them as `ReplayEntry.tools`; replay creates collapsed tool rows
+  with a shared group id, so tool calls survive session switching and exiting/
+  re-entering the CLI.
+
 ## Thinking blocks
 
 When the model streams reasoning — OpenAI-compatible `reasoning_content` /
@@ -231,8 +255,9 @@ clicking anywhere on the block toggles between `▸ thinking...` (hidden) and
   thinking block.
 - Session messages persist `reasoning_content`, `reasoning_details`,
   `thinking_blocks` and provider extras (`thought_signature`, `extra_content`);
-  `buildReplay` carries that reasoning into `ReplayEntry.reasoning`, and
-  replaying a session recreates the collapsed thinking items.
+  `buildReplayEntries` carries that reasoning into `ReplayEntry.reasoning`
+  (and tool results into `ReplayEntry.tools`), and replaying a session recreates
+  the collapsed thinking items and tool rows/groups.
 - Request sanitization in `openai_compat.ts` is provider-aware: reasoning
   metadata and provider extras are replayed to gateways/reasoning providers
   (OpenRouter, DeepSeek, MiniMax, Gemini, other gateways) while strict
@@ -267,10 +292,10 @@ clicking anywhere on the block toggles between `▸ thinking...` (hidden) and
 ## Testing
 
 - `tests/state.test.ts` — slices, `applyUiEvent` (incl. reasoning/thinking
-  flushing), input helpers.
+  flushing, tool groups/output, replay tools), input helpers.
 - `tests/tui.test.ts` — theme, keymap, commands, formatters, markdown, store
   (queue, modal queue, permission, toasts, alerts, palette, reasoning
-  coalescing, `TuiHook` reasoning).
+  coalescing, `TuiHook` reasoning/tools, replay builder).
 - `tests/settings-registry.test.ts` — settings sections/fields/edits against a
   real `SettingsController`, provider detail, model wizard helpers, onboarding
   helpers.
