@@ -369,6 +369,7 @@ export class AgentRunner {
       return this.provider.chatStreamWithRetry({
         ...baseOpts,
         onContentDelta: async (delta: string) => hook.onStream(ctx, delta),
+        onReasoningDelta: async (delta: string) => hook.onReasoning(ctx, delta),
       });
     }
     return this.provider.chatWithRetry(baseOpts);

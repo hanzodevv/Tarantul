@@ -45,6 +45,9 @@ export class AgentHook {
 
   async onStream(_ctx: AgentHookContext, _delta: string): Promise<void> {}
 
+  /** Streamed model reasoning/thinking delta (before the visible answer). */
+  async onReasoning(_ctx: AgentHookContext, _delta: string): Promise<void> {}
+
   async onStreamEnd(_ctx: AgentHookContext, _opts: { resuming: boolean }): Promise<void> {}
 
   async beforeExecuteTools(_ctx: AgentHookContext): Promise<void> {}
@@ -102,6 +105,16 @@ export class CompositeHook extends AgentHook {
         await h.onStreamEnd(ctx, opts);
       } catch (e) {
         logger.error({ err: e, hook: h.constructor.name }, "AgentHook.onStreamEnd error");
+      }
+    }
+  }
+
+  override async onReasoning(ctx: AgentHookContext, delta: string): Promise<void> {
+    for (const h of this.hooks) {
+      try {
+        await h.onReasoning(ctx, delta);
+      } catch (e) {
+        logger.error({ err: e, hook: h.constructor.name }, "AgentHook.onReasoning error");
       }
     }
   }

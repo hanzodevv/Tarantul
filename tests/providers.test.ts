@@ -3,19 +3,22 @@
  * Covers sanitizeEmptyContent, sanitizeRequestMessages, stripImageContent.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
+import { AgentHook } from "../src/agent/hook.js";
+import type { AgentHookContext } from "../src/agent/hook.js";
+import { AgentRunner } from "../src/agent/runner.js";
+import { ToolRegistry } from "../src/agent/tools/registry.js";
 import {
+  LLMProvider,
+  responseReasoningText,
   sanitizeEmptyContent,
   sanitizeRequestMessages,
   stripImageContent,
   toolCallToOpenAI,
-  LLMProvider,
 } from "../src/providers/base.js";
-import type { ChatOptions, LLMResponse } from "../src/providers/base.js";
-import { buildAssistantMessage } from "../src/utils/runtime.js";
-import { AgentRunner } from "../src/agent/runner.js";
-import { ToolRegistry } from "../src/agent/tools/registry.js";
+import type { ChatOptions, ChatStreamOptions, LLMResponse } from "../src/providers/base.js";
 import type { LLMProvider as LLMProviderType } from "../src/providers/base.js";
+import { buildAssistantMessage } from "../src/utils/runtime.js";
 
 // ---------------------------------------------------------------------------
 // sanitizeEmptyContent
@@ -444,5 +447,97 @@ describe("AgentRunner — thought_signature round-trip via mock provider", () =>
     const tc = seenToolCalls[0] as Record<string, unknown>;
     expect(tc["id"]).toBe("call_42");
     expect(tc["extra_content"]).toEqual({ google: { thought_signature: "SIG_42" } });
+  });
+});
+
+describe("reasoning streaming", () => {
+  it("extracts reasoning text from reasoningContent or Anthropic thinking blocks", () => {
+    const base: LLMResponse = { content: "a", toolCalls: [], finishReason: "stop", usage: {} };
+    expect(responseReasoningText(base)).toBeNull();
+    expect(responseReasoningText({ ...base, reasoningContent: "thought" })).toBe("thought");
+    expect(
+      responseReasoningText({
+        ...base,
+        thinkingBlocks: [
+          { type: "thinking", thinking: "first" },
+          { type: "redacted_thinking", data: "?" },
+          { type: "thinking", thinking: "second" },
+        ],
+      }),
+    ).toBe("first\n\nsecond");
+  });
+
+  it("base chatStream emits reasoning before content", async () => {
+    class ReasoningProvider extends LLMProvider {
+      getDefaultModel(): string {
+        return "m";
+      }
+      async chat(_opts: ChatOptions): Promise<LLMResponse> {
+        return {
+          content: "answer",
+          toolCalls: [],
+          finishReason: "stop",
+          usage: {},
+          reasoningContent: "thought",
+        };
+      }
+    }
+    const events: string[] = [];
+    await new ReasoningProvider().chatStream({
+      messages: [],
+      onReasoningDelta: async (delta: string) => {
+        events.push(`r:${delta}`);
+      },
+      onContentDelta: async (delta: string) => {
+        events.push(`c:${delta}`);
+      },
+    });
+    expect(events).toEqual(["r:thought", "c:answer"]);
+  });
+
+  it("AgentRunner forwards provider reasoning deltas to hook.onReasoning", async () => {
+    class StreamProvider extends LLMProvider {
+      getDefaultModel(): string {
+        return "m";
+      }
+      async chat(_opts: ChatOptions): Promise<LLMResponse> {
+        return { content: "answer", toolCalls: [], finishReason: "stop", usage: {} };
+      }
+      override async chatStream(opts: ChatStreamOptions): Promise<LLMResponse> {
+        await opts.onReasoningDelta?.("think");
+        await opts.onContentDelta?.("answer");
+        return {
+          content: "answer",
+          toolCalls: [],
+          finishReason: "stop",
+          usage: {},
+          reasoningContent: "think",
+        };
+      }
+    }
+    class CaptureHook extends AgentHook {
+      readonly seen: string[] = [];
+      override wantsStreaming(): boolean {
+        return true;
+      }
+      override async onReasoning(_ctx: AgentHookContext, delta: string): Promise<void> {
+        this.seen.push(`r:${delta}`);
+      }
+      override async onStream(_ctx: AgentHookContext, delta: string): Promise<void> {
+        this.seen.push(`c:${delta}`);
+      }
+    }
+    const hook = new CaptureHook();
+    const runner = new AgentRunner(new StreamProvider());
+    await runner.run({
+      initialMessages: [{ role: "user", content: "hi" }],
+      tools: new ToolRegistry(),
+      model: "m",
+      maxIterations: 3,
+      maxToolResultChars: 4000,
+      reasoningEffort: "medium",
+      hook,
+    });
+    expect(hook.seen).toEqual(["r:think", "c:answer"]);
   });
 });

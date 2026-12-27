@@ -201,6 +201,9 @@ function parseResponse(response: unknown): LLMResponse {
   let content = extractTextContent(msg0["content"]);
   let finishReason = String(choice0["finish_reason"] ?? "stop");
   let reasoningContent: string | null = (msg0["reasoning_content"] as string | undefined) ?? null;
+  if (!reasoningContent && typeof msg0["reasoning"] === "string") {
+    reasoningContent = msg0["reasoning"];
+  }
 
   const rawToolCalls: Record<string, unknown>[] = [];
   for (const ch of choices) {
@@ -431,8 +434,11 @@ export class OpenAICompatProvider extends LLMProvider {
             content += deltaContent;
             if (opts.onContentDelta) await opts.onContentDelta(deltaContent);
           }
-          const reasoning = delta["reasoning_content"];
-          if (typeof reasoning === "string") reasoningContent += reasoning;
+          const reasoning = delta["reasoning_content"] ?? delta["reasoning"];
+          if (typeof reasoning === "string" && reasoning) {
+            reasoningContent += reasoning;
+            if (opts.onReasoningDelta) await opts.onReasoningDelta(reasoning);
+          }
 
           const deltaTcs = delta["tool_calls"] as Record<string, unknown>[] | undefined;
           if (deltaTcs) {

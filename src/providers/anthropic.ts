@@ -453,18 +453,26 @@ export class AnthropicProvider extends LLMProvider {
       resetIdleTimer();
       stream.on("streamEvent", resetIdleTimer);
 
-      if (opts.onContentDelta) {
+      if (opts.onContentDelta || opts.onReasoningDelta) {
         // Manual iteration (not the `text` event) preserves in-order,
         // backpressured delivery — each delta is awaited before the next
         // chunk is processed, matching how the caller's renderer expects it.
         for await (const event of stream) {
-          if (
-            event.type === "content_block_delta" &&
-            event.delta.type === "text_delta" &&
-            opts.onContentDelta
+          if (event.type !== "content_block_delta") continue;
+          const delta = event.delta as unknown as {
+            type?: string;
+            text?: string;
+            thinking?: string;
+          };
+          if (delta.type === "text_delta" && typeof delta.text === "string") {
+            accumulated += delta.text;
+            if (opts.onContentDelta) await opts.onContentDelta(delta.text);
+          } else if (
+            delta.type === "thinking_delta" &&
+            typeof delta.thinking === "string" &&
+            delta.thinking
           ) {
-            accumulated += event.delta.text;
-            await opts.onContentDelta(event.delta.text);
+            if (opts.onReasoningDelta) await opts.onReasoningDelta(delta.thinking);
           }
         }
       }

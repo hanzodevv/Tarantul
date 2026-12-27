@@ -56,6 +56,7 @@ export const DEFAULT_GENERATION: GenerationSettings = {
 };
 
 export type ContentDeltaCallback = (delta: string) => Promise<void>;
+export type ReasoningDeltaCallback = (delta: string) => Promise<void>;
 export type RetryWaitCallback = (message: string) => Promise<void>;
 
 export interface ChatOptions {
@@ -80,6 +81,21 @@ const CANCELLED_RESPONSE: LLMResponse = {
 
 export interface ChatStreamOptions extends ChatOptions {
   onContentDelta?: ContentDeltaCallback | null;
+  /** Streamed model reasoning (OpenAI `reasoning_content` / Anthropic thinking deltas). */
+  onReasoningDelta?: ReasoningDeltaCallback | null;
+}
+
+/** Plain reasoning text from either `reasoningContent` or Anthropic thinking blocks. */
+export function responseReasoningText(response: LLMResponse): string | null {
+  if (response.reasoningContent) return response.reasoningContent;
+  const blocks = response.thinkingBlocks;
+  if (!blocks || blocks.length === 0) return null;
+  const parts: string[] = [];
+  for (const block of blocks) {
+    const thinking = block["thinking"];
+    if (typeof thinking === "string" && thinking.length > 0) parts.push(thinking);
+  }
+  return parts.length > 0 ? parts.join("\n\n") : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -274,6 +290,10 @@ export abstract class LLMProvider {
 
   async chatStream(opts: ChatStreamOptions): Promise<LLMResponse> {
     const response = await this.chat(opts);
+    if (opts.onReasoningDelta) {
+      const reasoning = responseReasoningText(response);
+      if (reasoning) await opts.onReasoningDelta(reasoning);
+    }
     if (opts.onContentDelta && response.content) {
       await opts.onContentDelta(response.content);
     }
