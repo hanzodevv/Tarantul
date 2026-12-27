@@ -38,7 +38,7 @@ Tarantul is a Bun-native, zero-framework AI assistant that remembers you across 
 Most assistants forget everything the moment a conversation ends. Tarantul is built around memory as a first-class citizen — and stays small and hackable while doing it.
 
 - 🧠 **Real long-term memory** — hybrid keyword + semantic search over a per-session knowledge graph the agent writes and traverses itself.
-- 🔌 **25+ LLM providers** — Anthropic (native) and any OpenAI-compatible endpoint, behind one interface.
+- 🔌 **23+ LLM providers** — Anthropic (native) and any OpenAI-compatible endpoint, behind one interface.
 - 💬 **Multi-channel** — Telegram, Slack, and Discord, plus an interactive CLI, all sharing one agent core.
 - 🛠️ **Tool-using agent loop** — shell, files, web, cron, and memory, with JSON-Schema-validated parameters.
 - ⚡ **Bun-native & zero-framework** — raw `Bun.serve()`, no Express/Fastify; strict TypeScript; RAM-optimized hot paths.
@@ -80,7 +80,7 @@ This creates `~/.tarantul/config.json` and a workspace at `~/.tarantul/workspace
 ### Run
 
 ```bash
-# Interactive CLI
+# Interactive CLI — fullscreen TUI (onboarding wizard on first run)
 bun run start agent
 
 # One-shot from an argument
@@ -92,6 +92,14 @@ echo "Summarize this README" | bun run start agent
 # OpenAI-compatible API server + chat channels
 bun run start serve
 ```
+
+The TUI runs in the alternate screen: `/help` lists commands, `Ctrl+P` opens the
+command palette, `Ctrl+N` / `Ctrl+O` start and switch sessions, `Ctrl+,` (or
+`/settings`) edits providers, model, tools and limits in place, and `Esc` / `Ctrl+C`
+close overlays and stop a running turn. Pass `TARANTUL_REDUCED_MOTION=1` for a
+static spinner, `TARANTUL_ASCII=1` for ASCII glyphs, or `NO_COLOR=1` for a
+monochrome UI. `bun run tui:fixture` runs the same UI with scripted responses and
+no provider.
 
 ---
 
@@ -132,12 +140,12 @@ No external database or service — the index is a per-session SQLite file insid
 
 ### Multi-Provider LLM Support
 
-25+ providers via two backends:
+23+ providers via two backends:
 
 | Backend | Providers |
 |---|---|
 | **Anthropic (native)** | Claude family — streaming, thinking blocks, prompt caching |
-| **OpenAI-compatible** | OpenAI, Azure, Google Gemini, Groq, DeepSeek, Mistral, OpenRouter, Ollama, LM Studio, and more |
+| **OpenAI-compatible** | OpenAI, Azure OpenAI, Google Gemini, Groq, DeepSeek, Mistral, OpenRouter, Moonshot, Ollama, and more |
 
 Automatic retry with exponential backoff (standard + persistent modes) and image-stripping fallback on non-transient errors.
 
@@ -252,7 +260,7 @@ src/
   api/          OpenAI-compatible HTTP server (Bun.serve)
   bus/          Async message queue for channel I/O
   channels/     Telegram, Slack, Discord adapters
-  cli/          REPL, rendering, argument parsing, /settings menu
+  cli/          Fullscreen TUI (tui/), plain fallback REPL, argument parsing
   command/      Slash-command router (/help, /stop, /status, /new, /settings)
   config/       Zod schemas, JSON loader, runtime paths
   cron/         Cron scheduler (croner)
@@ -302,7 +310,7 @@ bun run format           # biome format --write
 
 - Relative imports use a `.js` extension even for `.ts` files (`moduleResolution: bundler`).
 - The `@/*` path alias maps to `src/*`.
-- 409 tests across 13 suites (`agent-core`, `api`, `channels`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `skills`, `tools`, `utils`).
+- 601 tests across 20 files (`agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`).
 
 ---
 

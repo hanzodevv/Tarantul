@@ -5,7 +5,7 @@ import {
   insertChar,
   moveCursorLeft,
   moveCursorRight,
-} from "../src/cli/ink/state.js";
+} from "../src/cli/tui/state.js";
 import {
   displayWidth,
   inputWindow,

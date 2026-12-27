@@ -106,6 +106,12 @@ function bareAssistant(id: number, text: string): TranscriptItem {
   return { id, kind: "assistant", text, model: "", time: "" };
 }
 
+/** Tool name from a `name(arg)` chip, for events that carry no explicit name. */
+function labelName(label: string): string {
+  const i = label.indexOf("(");
+  return i > 0 ? label.slice(0, i) : label;
+}
+
 /**
  * Apply one `UiEvent` to the transcript + live slices.
  *
@@ -148,18 +154,23 @@ export function applyUiEvent(
         transcript: nextTranscript,
         live: {
           ...nextLive,
-          tools: [...nextLive.tools, { id: event.id, label: event.label }],
+          tools: [
+            ...nextLive.tools,
+            { id: event.id, label: event.label, name: event.name ?? labelName(event.label) },
+          ],
         },
       };
     }
 
     case "tool-end": {
       const running = live.tools.find((t) => t.id === event.id);
+      const label = running?.label ?? "tool";
       return {
         transcript: push(transcript, {
           id: transcript.nextId,
           kind: "tool",
-          label: running?.label ?? "tool",
+          label,
+          name: event.name ?? running?.name ?? labelName(label),
           ok: event.ok,
           detail: event.detail,
         }),

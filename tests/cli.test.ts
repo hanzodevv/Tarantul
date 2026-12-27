@@ -493,7 +493,7 @@ describe("styled", () => {
 // ---------------------------------------------------------------------------
 
 import { parseArgs } from "../src/cli/main.js";
-import { SLASH_COMMANDS, filterCommands } from "../src/cli/ink/commands.js";
+import { COMMANDS, filterCommands } from "../src/cli/tui/commands.js";
 
 describe("parseArgs", () => {
   it("parses positional arguments", () => {
@@ -595,20 +595,20 @@ describe("displayWidth", () => {
 // slash-command autocomplete
 // ---------------------------------------------------------------------------
 
-describe("SLASH_COMMANDS", () => {
+describe("COMMANDS", () => {
   it("every entry has a slash name and a description; core commands present", () => {
-    for (const c of SLASH_COMMANDS) {
-      expect(c.name.startsWith("/")).toBe(true);
+    for (const c of COMMANDS) {
+      expect(c.slash.startsWith("/")).toBe(true);
       expect(c.description.length).toBeGreaterThan(0);
     }
-    const names = SLASH_COMMANDS.map((c) => c.name);
+    const names = COMMANDS.map((c) => c.slash);
     for (const want of ["/help", "/new", "/sessions", "/delete", "/settings"]) {
       expect(names).toContain(want);
     }
   });
 
   it("has no duplicate names", () => {
-    const names = SLASH_COMMANDS.map((c) => c.name);
+    const names = COMMANDS.map((c) => c.slash);
     expect(new Set(names).size).toBe(names.length);
   });
 });
@@ -621,12 +621,12 @@ describe("filterCommands", () => {
   });
 
   it("prefix-filters case-insensitively", () => {
-    expect(filterCommands("/").length).toBe(SLASH_COMMANDS.length);
-    const se = filterCommands("/se").map((c) => c.name);
+    expect(filterCommands("/").length).toBe(COMMANDS.length);
+    const se = filterCommands("/se").map((c) => c.slash);
     expect(se).toContain("/sessions");
     expect(se).toContain("/settings");
     expect(se).not.toContain("/help");
-    expect(filterCommands("/HE").map((c) => c.name)).toEqual(["/help"]);
+    expect(filterCommands("/HE").map((c) => c.slash)).toEqual(["/help"]);
   });
 
   it("returns [] when nothing matches", () => {

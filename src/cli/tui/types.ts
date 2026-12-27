@@ -1,20 +1,41 @@
 import { EventEmitter } from "node:events";
 
-/** A finalized transcript entry, rendered once inside Ink's <Static>. */
+/**
+ * Renderer-agnostic contract between the imperative agent turn runner and the
+ * TUI: the events the agent loop emits and the selector/permission prompt
+ * shapes the UI answers.
+ */
+
+/** A finalized transcript entry. */
 export type TranscriptItem =
   | { id: number; kind: "user"; text: string }
   | { id: number; kind: "assistant"; text: string; model: string; time: string }
-  | { id: number; kind: "tool"; label: string; ok: boolean; detail: string }
-  | { id: number; kind: "notice"; text: string; tone: "info" | "error" };
+  | { id: number; kind: "tool"; label: string; name: string; ok: boolean; detail: string }
+  | { id: number; kind: "notice"; text: string; tone: "info" | "error" }
+  /** Command output printed into the transcript (`/help`, `/status`, `/usage`). */
+  | { id: number; kind: "output"; lines: readonly string[] };
 
-/** A tool call currently executing (shown in the live region). */
+/** A tool call currently executing (shown live, before it is finalized). */
 export interface RunningTool {
   id: string;
+  /** `name(arg)` chip kept for the legacy UI. */
   label: string;
+  /** Raw tool name, e.g. "memory_search". */
+  name: string;
 }
 
 /** User's answer to a permission prompt. Emitted at the main.ts call site. */
 export type PermDecision = "yes" | "no" | "always";
+
+/** A guard-blocked action waiting for the user's answer. */
+export interface PermissionPrompt {
+  tool: string;
+  action: string;
+  reason: string;
+  /** Raw tool arguments when the guard site had them (diff for write_file/edit_file). */
+  args?: Record<string, unknown>;
+  resolve: (decision: PermDecision) => void;
+}
 
 /** One selectable row in a {@link SelectorSpec} overlay. */
 export interface SelectOption {
@@ -35,10 +56,12 @@ export interface SelectorSpec {
   options: readonly SelectOption[];
   /** What Esc resolves to: an option index, or null = cancel. */
   escResolvesTo: number | null;
-  /** Border/header accent: "warn" = orange (permission), "info" = purple. */
+  /** Border/header accent: "warn" = orange (permission), "info" = primary. */
   accent: "warn" | "info";
   /** Footer hint override. */
   hint?: string;
+  /** Option highlighted when the overlay opens (default 0). */
+  selectedIndex?: number;
 }
 
 /** One replayed transcript line when resuming a session. */
@@ -51,18 +74,19 @@ export interface ReplayEntry {
 export type UiEvent =
   | { t: "assistant-delta"; text: string }
   | { t: "assistant-end"; model: string }
-  | { t: "tool-start"; id: string; label: string }
-  | { t: "tool-end"; id: string; ok: boolean; detail: string }
+  | { t: "tool-start"; id: string; label: string; name?: string }
+  | { t: "tool-end"; id: string; ok: boolean; detail: string; name?: string }
   | { t: "notice"; text: string; tone: "info" | "error" }
   | { t: "busy"; value: boolean; label?: string }
   | { t: "select"; spec: SelectorSpec; resolve: (index: number | null) => void }
+  | { t: "permission"; prompt: PermissionPrompt }
   | { t: "replay"; entries: ReplayEntry[] }
   | { t: "clear" };
 
 /**
  * Thin event bus between the imperative agent loop (which emits UiEvents from
- * the streaming hook / permission callback) and the React app (which subscribes
- * and maps them to state). Kept outside React so it survives remounts.
+ * the streaming hook / permission callback) and the UI (which subscribes and
+ * maps them to state). Kept outside React so it survives remounts.
  */
 export class UiBridge extends EventEmitter {
   emitEvent(e: UiEvent): void {

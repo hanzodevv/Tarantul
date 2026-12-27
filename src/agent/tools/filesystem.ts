@@ -65,7 +65,10 @@ abstract class FsTool extends Tool {
    * approve the access instead of hard-denying. The denial message keeps the
    * "outside allowed" marker so each tool's existing catch handles it.
    */
-  protected async resolveWithPrompt(path: string): Promise<string> {
+  protected async resolveWithPrompt(
+    path: string,
+    args?: Record<string, unknown>,
+  ): Promise<string> {
     try {
       return this.resolve(path);
     } catch (err) {
@@ -75,6 +78,7 @@ abstract class FsTool extends Tool {
           tool: this.name,
           action: unrestricted,
           reason: err.message,
+          ...(args ? { args } : {}),
         });
         if (approved) return unrestricted;
         throw new Error(`Path ${path} is outside allowed directory and the user denied access`);
@@ -125,7 +129,7 @@ export class ReadFileTool extends FsTool {
 
     try {
       if (!path) return "Error reading file: Unknown path";
-      const fp = await this.resolveWithPrompt(path);
+      const fp = await this.resolveWithPrompt(path, params);
       if (!existsSync(fp)) return `Error: File not found: ${path}`;
       if (!statSync(fp).isFile()) return `Error: Not a file: ${path}`;
 
@@ -208,7 +212,7 @@ export class WriteFileTool extends FsTool {
     try {
       if (!path) throw new Error("Unknown path");
       if (content == null) throw new Error("Unknown content");
-      const fp = await this.resolveWithPrompt(path);
+      const fp = await this.resolveWithPrompt(path, params);
       mkdirSync(dirname(fp), { recursive: true });
       writeFileSync(fp, content, "utf-8");
       return `Successfully wrote ${content.length} bytes to ${fp}`;
@@ -275,7 +279,7 @@ export class EditFileTool extends FsTool {
       if (oldText == null) throw new Error("Unknown old_text");
       if (newText == null) throw new Error("Unknown new_text");
 
-      const fp = await this.resolveWithPrompt(path);
+      const fp = await this.resolveWithPrompt(path, params);
       if (!existsSync(fp)) return `Error: File not found: ${path}`;
 
       const raw = readFileSync(fp);
@@ -365,7 +369,7 @@ export class ListDirTool extends FsTool {
 
     try {
       if (path == null) throw new Error("Unknown path");
-      const dp = await this.resolveWithPrompt(path);
+      const dp = await this.resolveWithPrompt(path, params);
       if (!existsSync(dp)) return `Error: Directory not found: ${path}`;
       if (!statSync(dp).isDirectory()) return `Error: Not a directory: ${path}`;
 

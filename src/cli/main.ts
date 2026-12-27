@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { SystemPromptCache, buildMessages } from "../agent/context.js";
 import { AgentLoop } from "../agent/loop.js";
 import { buildMemoryService } from "../agent/memory-setup.js";
@@ -25,13 +26,15 @@ import {
 import { ToolRegistry } from "../agent/tools/registry.js";
 import { ExecTool } from "../agent/tools/shell.js";
 import { WebFetchTool, WebSearchTool } from "../agent/tools/web.js";
-import { recordTurnUsage } from "../agent/usage.js";
+import { getSessionUsage, recordTurnUsage } from "../agent/usage.js";
 import { MessageBus } from "../bus/queue.js";
 import { CommandRouter, registerBuiltinCommands } from "../command/index.js";
-import { getConfigPath, loadConfig, setConfigPath } from "../config/loader.js";
+import { getConfigPath, loadConfig, saveConfig, setConfigPath } from "../config/loader.js";
 import { getCliHistoryPath } from "../config/paths.js";
 import { getCronDir } from "../config/paths.js";
 import {
+  type Config,
+  findModelConfig,
   getWorkspacePath as getWorkspacePathFromConfig,
   resolveActiveModel,
 } from "../config/schema.js";
@@ -40,6 +43,8 @@ import { CronService } from "../cron/service.js";
 import { createProvider } from "../providers/factory.js";
 import { type Session, SessionManager } from "../session/manager.js";
 import { BUILTIN_SKILLS_DIR, SkillsLoader } from "../skills/index.js";
+import { setLogLevel } from "../utils/logger.js";
+import { VERSION } from "../version.js";
 import {
   CLI_MEMORY_KEY,
   fallbackTitle,
@@ -50,16 +55,14 @@ import {
   untitledLabel,
   writeActivePointer,
 } from "./chat-sessions.js";
-import { InkHook } from "./ink/InkHook.js";
-import { mountApp } from "./ink/run.js";
-import type { PermDecision, ReplayEntry, SelectOption, SelectorSpec } from "./ink/types.js";
-import { UiBridge } from "./ink/types.js";
-import { runOnboarding } from "./onboarding.js";
 import { ansi, printProgress, printResponse, styled } from "./render.js";
 import { CliHistory, readStdin } from "./repl.js";
-import { runSettingsMenu } from "./settings-menu.js";
-import { VERSION } from "../version.js";
-import { setLogLevel } from "../utils/logger.js";
+import { TuiHook } from "./tui/TuiHook.js";
+import type { ModelChoice, ProviderChoice, SessionChoice } from "./tui/actions.js";
+import { isTuiAvailable, mountTui } from "./tui/run.js";
+import type { PermDecision, ReplayEntry } from "./tui/types.js";
+import { UiBridge } from "./tui/types.js";
+import { runOnboardingTui } from "./tui/views/onboard.js";
 
 const LOGO = "🕷️";
 
@@ -173,7 +176,7 @@ async function cmdOnboard(args: ParsedArgs): Promise<void> {
     }
     const base = existsSync(cfgPath) ? load(cfgPath) : load();
     if (ws) (base.agents.defaults as Record<string, unknown>)["workspace"] = ws;
-    await runOnboarding({ configPath: cfgPath, baseConfig: base });
+    await runOnboardingTui({ configPath: cfgPath, baseConfig: base });
   } else if (existsSync(cfgPath)) {
     console.log(styled(`Config already exists at ${cfgPath}`, ansi.yellow));
     const cfg = load(cfgPath);
@@ -460,18 +463,22 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     // Suppress pino output for clean CLI experience
     setLogLevel("silent");
   }
-
   // First run: no config yet and an interactive terminal → guided setup wizard,
   // so the user isn't dropped into a chat with no provider/key configured.
-  if (process.stdin.isTTY && process.stdout.isTTY) {
-    const cfgFile = configPath ? resolve(configPath) : getConfigPath();
-    if (!existsSync(cfgFile)) {
-      if (configPath) setConfigPath(cfgFile);
-      await runOnboarding({ configPath: cfgFile, baseConfig: loadConfig(cfgFile) });
-    }
-  }
+  // The wizard is a view inside the TUI (the mount opens on the onboard screen).
+  const cfgFile = configPath ? resolve(configPath) : getConfigPath();
+  const firstRun = process.stdin.isTTY && process.stdout.isTTY && !existsSync(cfgFile);
 
-  const cfg = loadRuntimeConfig(configPath, workspace);
+  let cfg: Config;
+  if (firstRun) {
+    // Defaults are written up front so a skipped wizard still leaves a usable file.
+    cfg = loadConfig(cfgFile);
+    setConfigPath(cfgFile);
+    if (workspace) (cfg.agents.defaults as Record<string, unknown>)["workspace"] = workspace;
+    saveConfig(cfg, cfgFile);
+  } else {
+    cfg = loadRuntimeConfig(configPath, workspace);
+  }
   const wsPath = getWorkspacePathFromConfig(cfg);
   if (!existsSync(wsPath)) mkdirSync(wsPath, { recursive: true });
 
@@ -584,7 +591,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   // -----------------------------------------------------------------------
   // Run one turn: build messages → run → return the final answer.
   // Used by one-shot (-m) and piped-input modes; the interactive REPL uses
-  // runTurnInk below instead, which streams into the Ink UI.
+  // runTurnTui below instead, which streams into the TUI.
   // -----------------------------------------------------------------------
   async function runTurn(userMessage: string): Promise<string | null> {
     memoryService?.setSessionKey(CLI_MEMORY_KEY);
@@ -656,22 +663,14 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   }
 
   // -----------------------------------------------------------------------
-  // Interactive REPL (Ink)
+  // Interactive REPL (OpenTUI)
   // -----------------------------------------------------------------------
-  // Dedicated keep-alive: Ink unref()s stdin when it disables raw mode on
-  // unmount, and `/settings`'s own raw-mode session (keyboard.ts) leaves it
-  // paused rather than restoring that ref — so between the `/settings`
-  // round-trip's unmount and the next mountApp() below, nothing holds the
-  // event loop open, and Node's `beforeExit` can tear down the freshly
-  // mounted Ink instance before its own effects get a chance to re-ref
-  // stdin (verified empirically; a plain stdin.ref() at either transition
-  // point isn't enough — this sidesteps the race instead of chasing it).
-  const keepAlive = setInterval(() => {}, 1 << 30);
   const cliHistory = new CliHistory(getCliHistoryPath());
   const wsDisplay = wsPath.replace(homedir(), "~");
+  const startedAt = Date.now();
 
   // The in-flight turn's abort controller, if any — set for the duration of
-  // runTurnInk() below so a Ctrl-C (or other "stop") request has something to
+  // runTurnTui() below so a Ctrl-C (or other "stop") request has something to
   // cancel. stopCurrentTurn() is a no-op when nothing is running.
   let activeController: AbortController | null = null;
   function stopCurrentTurn(): boolean {
@@ -681,9 +680,9 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   }
 
   // Run one turn, streaming its lifecycle (assistant text, tool calls, notices)
-  // into the given bridge instead of returning a value — the Ink app maps
-  // these events to transcript state as they arrive.
-  async function runTurnInk(bridge: UiBridge, userMessage: string): Promise<void> {
+  // into the given bridge instead of returning a value — the TUI maps these
+  // events to transcript state as they arrive.
+  async function runTurnTui(bridge: UiBridge, userMessage: string): Promise<void> {
     bridge.emitEvent({ t: "busy", value: true });
     const controller = new AbortController();
     activeController = controller;
@@ -701,7 +700,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       });
 
       const active = resolveActiveModel(cfg);
-      const hook = new InkHook(bridge, cfg.agents.defaults.model);
+      const hook = new TuiHook(bridge, cfg.agents.defaults.model);
       const result = await runner.run({
         initialMessages: messages,
         tools,
@@ -752,13 +751,6 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     }
   }
 
-  // Ask the Ink app to show an arrow-key selector; resolves the chosen index
-  // (or null on cancel). The mount loop rebinds `bridge` each pass, so this is
-  // parameterized rather than closing over a single bridge.
-  function promptSelect(bridge: UiBridge, spec: SelectorSpec): Promise<number | null> {
-    return new Promise((res) => bridge.emitEvent({ t: "select", spec, resolve: res }));
-  }
-
   // Last N user/assistant lines of a session, for resume-context replay.
   function buildReplay(session: Session, limit = 10): ReplayEntry[] {
     return session.messages
@@ -772,50 +764,24 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       .map((m) => ({ role: m["role"] as "user" | "assistant", text: m["content"] as string }));
   }
 
-  // Shared "leaving this chat" flow — run before exit, `/new`, and `/sessions`
-  // switches. When the session has unconsolidated content, offer to summarize
-  // it to (shared) memory + generate a title; otherwise fall back to a title
-  // derived from the first user message. Always persists the session.
-  async function switchAway(bridge: UiBridge): Promise<void> {
-    const session = sessions.getOrCreate(currentSessionId);
+  // --- session / model cores: shared by the legacy Ink selectors and TUI actions ---
+
+  function hasSummaryContent(session: Session): boolean {
     const pending = session.messages.slice(session.lastConsolidated);
-    const hasContent = pending.some(
+    return pending.some(
       (m) =>
         (m["role"] === "user" || m["role"] === "assistant") &&
         typeof m["content"] === "string" &&
         (m["content"] as string).trim() !== "",
     );
-    if (!hasContent) return;
+  }
 
-    const choice = await promptSelect(bridge, {
-      title: "Summarize this session to memory?",
-      options: [{ label: "Yes" }, { label: "No" }],
-      escResolvesTo: 1, // Esc = No
-      accent: "info",
-    });
+  function hasPendingSummary(): boolean {
+    return hasSummaryContent(sessions.getOrCreate(currentSessionId));
+  }
 
-    if (choice === 0) {
-      bridge.emitEvent({ t: "busy", value: true, label: "Summarizing session…" });
-      try {
-        const { ok, title } = await memoryStores
-          .for(CLI_MEMORY_KEY)
-          .consolidate(pending, provider, cfg.agents.defaults.model, { suggestTitle: true });
-        if (ok) {
-          session.lastConsolidated = session.messages.length;
-          if (title) session.metadata["title"] = title;
-        }
-      } catch {
-        // fall through to the fallback title below
-      } finally {
-        bridge.emitEvent({ t: "busy", value: false });
-      }
-      try {
-        if (memoryService) await memoryService.reindex(CLI_MEMORY_KEY);
-      } catch {
-        // reindex is best-effort — search still works on next lazy index
-      }
-    }
-
+  /** Fallback title + save, once the leave decision was made. */
+  async function finishLeave(session: Session): Promise<void> {
     if (typeof session.metadata["title"] !== "string") {
       const fb = fallbackTitle(session);
       if (fb) session.metadata["title"] = fb;
@@ -823,14 +789,62 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     await sessions.save(session);
   }
 
-  // `/new`: summarize-away, then rotate to a fresh chat session + clear the UI.
-  async function cmdNewChat(bridge: UiBridge): Promise<void> {
+  /**
+   * Consolidate the pending turns into shared memory (with a model-suggested
+   * title), reindex memory and persist the session. `notify` reports the
+   * summarizing state to whichever UI is mounted.
+   */
+  async function summarizeCurrentSession(notify: (label: string | null) => void): Promise<void> {
+    const session = sessions.getOrCreate(currentSessionId);
+    if (!hasSummaryContent(session)) return;
+    const pending = session.messages.slice(session.lastConsolidated);
+    notify("Summarizing session…");
+    try {
+      const { ok, title } = await memoryStores
+        .for(CLI_MEMORY_KEY)
+        .consolidate(pending, provider, cfg.agents.defaults.model, { suggestTitle: true });
+      if (ok) {
+        session.lastConsolidated = session.messages.length;
+        if (title) session.metadata["title"] = title;
+      }
+    } catch {
+      // fall through to the fallback title below
+    } finally {
+      notify(null);
+    }
+    try {
+      if (memoryService) await memoryService.reindex(CLI_MEMORY_KEY);
+    } catch {
+      // reindex is best-effort — search still works on next lazy index
+    }
+    await finishLeave(session);
+  }
+
+  /** Skip consolidation: fallback title + save. */
+  async function skipSummary(): Promise<void> {
+    const session = sessions.getOrCreate(currentSessionId);
+    if (!hasSummaryContent(session)) return;
+    await finishLeave(session);
+  }
+
+  function sessionChoices(): SessionChoice[] {
+    return sessions
+      .listSessions()
+      .filter((s) => isCliSessionKey(s.key))
+      .map((s) => ({
+        key: s.key,
+        title: s.title ?? untitledLabel(s.key),
+        detail: relativeTime(s.updatedAt),
+        current: s.key === currentSessionId,
+      }));
+  }
+
+  async function doNewSession(bridge: UiBridge): Promise<void> {
     const current = sessions.getOrCreate(currentSessionId);
     if (current.messages.length === 0) {
       bridge.emitEvent({ t: "notice", text: "Already a fresh session.", tone: "info" });
       return;
     }
-    await switchAway(bridge);
     let id = newCliSessionId();
     while (sessions.hasSessionFile(id)) id = `${id}-2`; // same-second collision guard
     currentSessionId = id;
@@ -839,89 +853,25 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     bridge.emitEvent({ t: "notice", text: "New session started.", tone: "info" });
   }
 
-  // `/sessions`: pick a saved CLI chat and switch to it (summarize-away first),
-  // replaying its recent context into the transcript.
-  async function cmdSessions(bridge: UiBridge): Promise<void> {
-    const list = sessions.listSessions().filter((s) => isCliSessionKey(s.key));
-    if (list.length === 0) {
-      bridge.emitEvent({ t: "notice", text: "No saved sessions yet.", tone: "info" });
-      return;
-    }
-    const options: SelectOption[] = list.map((s) => {
-      const label =
-        (s.title ?? untitledLabel(s.key)) + (s.key === currentSessionId ? "  (current)" : "");
-      const detail = relativeTime(s.updatedAt);
-      return detail ? { label, detail } : { label };
-    });
-    const idx = await promptSelect(bridge, {
-      title: "Switch session",
-      options,
-      escResolvesTo: null, // Esc = cancel
-      accent: "info",
-      hint: "↑↓ select · enter switch · esc cancel",
-    });
-    if (idx === null) return;
-    const picked = list[idx];
-    if (!picked) return;
-    if (picked.key === currentSessionId) {
-      bridge.emitEvent({ t: "notice", text: "Already on this session.", tone: "info" });
-      return;
-    }
-    await switchAway(bridge);
-    currentSessionId = picked.key;
-    if (!explicitSession) writeActivePointer(wsPath, picked.key);
-    const target = sessions.getOrCreate(picked.key);
+  async function doSwitchSession(bridge: UiBridge, key: string): Promise<void> {
+    currentSessionId = key;
+    if (!explicitSession) writeActivePointer(wsPath, key);
+    const target = sessions.getOrCreate(key);
     bridge.emitEvent({ t: "clear" });
     const replay = buildReplay(target);
     if (replay.length) bridge.emitEvent({ t: "replay", entries: replay });
-    const title = (target.metadata["title"] as string | undefined) ?? untitledLabel(picked.key);
+    const title = (target.metadata["title"] as string | undefined) ?? untitledLabel(key);
     bridge.emitEvent({ t: "notice", text: `Resumed: ${title}`, tone: "info" });
   }
 
-  // `/delete`: pick a saved CLI chat and permanently remove it (confirm first).
-  // Deleting the active session rotates to a fresh one afterward; no
-  // summarize-on-leave prompt here since the session's being discarded anyway.
-  async function cmdDeleteSession(bridge: UiBridge): Promise<void> {
-    const list = sessions.listSessions().filter((s) => isCliSessionKey(s.key));
-    if (list.length === 0) {
-      bridge.emitEvent({ t: "notice", text: "No saved sessions yet.", tone: "info" });
-      return;
-    }
-    const options: SelectOption[] = list.map((s) => {
-      const label =
-        (s.title ?? untitledLabel(s.key)) + (s.key === currentSessionId ? "  (current)" : "");
-      const detail = relativeTime(s.updatedAt);
-      return detail ? { label, detail } : { label };
-    });
-    const idx = await promptSelect(bridge, {
-      title: "Delete session",
-      options,
-      escResolvesTo: null, // Esc = cancel
-      accent: "warn",
-      hint: "↑↓ select · enter choose · esc cancel",
-    });
-    if (idx === null) return;
-    const picked = list[idx];
-    if (!picked) return;
-
-    const label = picked.title ?? untitledLabel(picked.key);
-    const confirmIdx = await promptSelect(bridge, {
-      title: `Delete "${label}"?`,
-      body: ["This cannot be undone."],
-      options: [{ label: "Yes, delete" }, { label: "No" }],
-      escResolvesTo: 1, // Esc = No
-      accent: "warn",
-    });
-    if (confirmIdx !== 0) return;
-
-    const wasCurrent = picked.key === currentSessionId;
-    sessions.deleteSession(picked.key);
-
+  async function doDeleteSession(bridge: UiBridge, key: string): Promise<void> {
+    const label = sessions.listSessions().find((s) => s.key === key)?.title ?? untitledLabel(key);
+    const wasCurrent = key === currentSessionId;
+    sessions.deleteSession(key);
     if (!wasCurrent) {
       bridge.emitEvent({ t: "notice", text: `Deleted "${label}".`, tone: "info" });
       return;
     }
-
     let id = newCliSessionId();
     while (sessions.hasSessionFile(id)) id = `${id}-2`; // same-second collision guard
     currentSessionId = id;
@@ -934,109 +884,31 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     });
   }
 
-  // `/model`: pick a provider, then a model configured under it, and switch to
-  // it. Two chained arrow-key pickers reusing the same Ink selector overlay as
-  // `/sessions`/`/delete`. Only providers with ≥1 configured model appear; the
-  // switch persists to config.json and rebuilds the provider/runner (via
-  // SettingsController's onProviderChange) so the next turn uses the new model
-  // and its per-model params.
-  async function cmdModelPicker(bridge: UiBridge): Promise<void> {
-    const providers = settings.configuredProviders();
-    if (providers.length === 0) {
-      bridge.emitEvent({
-        t: "notice",
-        text: "No models configured. Add them under providers.<name>.models in your config.json.",
-        tone: "info",
-      });
-      return;
-    }
+  function providerChoices(): ProviderChoice[] {
+    const active = resolveActiveModel(cfg);
+    return settings.configuredProviders().map((p) => ({
+      name: p.name,
+      label: p.label,
+      modelCount: p.modelCount,
+      current: p.name === active.provider,
+    }));
+  }
 
+  function modelChoices(providerName: string): ModelChoice[] {
     const active = resolveActiveModel(cfg);
     const activeModelId = cfg.agents.defaults.model.includes("/")
       ? cfg.agents.defaults.model.split("/").slice(1).join("/")
       : cfg.agents.defaults.model;
-
-    // Level 1 — provider.
-    const provOptions: SelectOption[] = providers.map((p) => ({
-      label: p.label + (p.name === active.provider ? "  (current)" : ""),
-      detail: `${p.modelCount} model${p.modelCount === 1 ? "" : "s"}`,
+    return settings.providerModels(providerName).map((id) => ({
+      id,
+      current: providerName === active.provider && id === activeModelId,
     }));
-    const provIdx = await promptSelect(bridge, {
-      title: "Select provider",
-      options: provOptions,
-      escResolvesTo: null, // Esc = cancel
-      accent: "info",
-      hint: "↑↓ select · enter open · esc cancel",
-    });
-    if (provIdx === null) return;
-    const provider = providers[provIdx];
-    if (!provider) return;
-
-    // Level 2 — model.
-    const models = settings.providerModels(provider.name);
-    if (models.length === 0) {
-      bridge.emitEvent({ t: "notice", text: `No models under ${provider.label}.`, tone: "info" });
-      return;
-    }
-    const modelOptions: SelectOption[] = models.map((id) => ({
-      label: id + (provider.name === active.provider && id === activeModelId ? "  (current)" : ""),
-    }));
-    const modelIdx = await promptSelect(bridge, {
-      title: `Select model — ${provider.label}`,
-      options: modelOptions,
-      escResolvesTo: null, // Esc = cancel
-      accent: "info",
-      hint: "↑↓ select · enter switch · esc cancel",
-    });
-    if (modelIdx === null) return;
-    const modelId = models[modelIdx];
-    if (!modelId) return;
-
-    const res = settings.setActiveModel(provider.name, modelId);
-    if (!res.ok) {
-      bridge.emitEvent({ t: "notice", text: res.error, tone: "error" });
-      return;
-    }
-    bridge.emitEvent({ t: "notice", text: `Model: ${provider.name}/${modelId}`, tone: "info" });
   }
 
-  // Dispatch one submitted line: CLI-only chat commands (`/new`, `/sessions`,
-  // `/delete`, `/stop`) are intercepted here before the router (which would
-  // otherwise send them to the model); other slash commands mirror the
-  // CommandRouter semantics used by every other front end; anything else is
-  // a normal chat turn. `/stop` while actually busy is handled directly in
-  // the Ink app (App.tsx) since input submission is normally blocked mid-turn
-  // — this branch only fires for a `/stop` typed while idle, so it always
-  // reports "nothing to stop" (the router's built-in cmdStop can't see this
-  // CLI's in-flight turn at all, since it only knows about the channel-loop
-  // task registry the CLI doesn't use).
-  async function handleSlashOrMessage(bridge: UiBridge, line: string): Promise<void> {
-    const cmd = line.trim().toLowerCase();
-    if (cmd === "/new") {
-      await cmdNewChat(bridge);
-      return;
-    }
-    if (cmd === "/sessions") {
-      await cmdSessions(bridge);
-      return;
-    }
-    if (cmd === "/delete") {
-      await cmdDeleteSession(bridge);
-      return;
-    }
-    if (cmd === "/model") {
-      await cmdModelPicker(bridge);
-      return;
-    }
-    if (cmd === "/stop") {
-      const stopped = stopCurrentTurn();
-      bridge.emitEvent({
-        t: "notice",
-        text: stopped ? "Stopped." : "No active task to stop.",
-        tone: "info",
-      });
-      return;
-    }
+  // Dispatch one submitted chat line: unknown slash commands go through the
+  // command router (like every other front end); anything else — and any slash
+  // the router does not answer — is a normal chat turn.
+  async function submitChatLine(bridge: UiBridge, line: string): Promise<void> {
     if (line.startsWith("/")) {
       const dummyMsg = { channel: "cli", senderId: "user", chatId: "direct", content: line };
       if (router.isPriority(line)) {
@@ -1064,74 +936,115 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         return;
       }
     }
-    await runTurnInk(bridge, line);
+    await runTurnTui(bridge, line);
   }
 
-  // "always" approves permission prompts for the rest of this session,
-  // surviving a `/settings` remount below.
+  // "always" approves permission prompts for the rest of this session.
   let alwaysAllow = false;
-  const PERMISSION_OPTIONS: readonly SelectOption[] = [
-    { label: "Yes" },
-    { label: "Yes, and don't ask again this session" },
-    { label: "No" },
-  ];
-  const PERMISSION_DECISIONS: readonly PermDecision[] = ["yes", "always", "no"];
 
-  // Remount loop: a fresh Ink instance + UiBridge per pass. `/settings` needs
-  // exclusive raw stdin (see keyboard.ts), so its handler unmounts the current
-  // Ink app first (via the App calling exit()) and this loop remounts a new
-  // one once the settings menu returns.
-  let firstMount = true;
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const bridge = new UiBridge();
-    let settingsRequested = false;
+  // A terminal on stdin but not on stdout (output redirected to a file) cannot
+  // host the fullscreen UI; keep a plain line-based chat for that case.
+  if (!isTuiAvailable()) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "❯ " });
+    rl.prompt();
+    for await (const line of rl) {
+      const text = line.trim();
+      if (text.length === 0) {
+        rl.prompt();
+        continue;
+      }
+      if (text === "exit" || text === "quit") break;
+      const resp = await runTurn(text);
+      if (resp !== null) printResponse(resp, renderMarkdown);
+      rl.prompt();
+    }
+    rl.close();
+    await closeAllMcpServers(mcpConnections);
+    return;
+  }
 
-    promptPermission = async (req) => {
-      if (alwaysAllow) return true;
-      const idx = await promptSelect(bridge, {
-        title: `🔐 ${req.reason.replace(/^Error:\s*/, "")}`,
-        body: [`${req.tool}: ${req.action}`],
-        options: PERMISSION_OPTIONS,
-        escResolvesTo: 2, // Esc = No
-        accent: "warn",
-        hint: "↑↓ select · enter confirm · esc no",
-      });
-      const decision = PERMISSION_DECISIONS[idx ?? 2] ?? "no";
-      if (decision === "always") alwaysAllow = true;
-      return decision !== "no";
-    };
+  const bridge = new UiBridge();
 
-    const app = mountApp({
-      bridge,
-      version: VERSION,
-      model: cfg.agents.defaults.model,
-      statusLeft: wsDisplay,
-      statusRight: `v${VERSION}`,
-      showBanner: firstMount,
-      history: cliHistory.all,
-      initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
-      onSubmit: (line) => handleSlashOrMessage(bridge, line),
-      onHistoryPush: (line) => cliHistory.push(line),
-      onSettings: () => {
-        settingsRequested = true;
+  promptPermission = async (req) => {
+    if (alwaysAllow) return true;
+    // The TUI shows the dedicated permission card (title, action, diff).
+    const decision = await new Promise<PermDecision>((resolve) =>
+      bridge.emitEvent({ t: "permission", prompt: { ...req, resolve } }),
+    );
+    if (decision === "always") alwaysAllow = true;
+    return decision !== "no";
+  };
+
+  const app = await mountTui({
+    bridge,
+    actions: {
+      submit: (line) => submitChatLine(bridge, line),
+      stop: () => stopCurrentTurn(),
+      pushHistory: (line) => cliHistory.push(line),
+      status: () => {
+        const session = sessions.getOrCreate(currentSessionId);
+        const modelId = cfg.agents.defaults.model;
+        const shortId = modelId.includes("/") ? modelId.split("/").slice(1).join("/") : modelId;
+        const active = resolveActiveModel(cfg);
+        const override = active.provider ? findModelConfig(cfg, active.provider, shortId) : null;
+        return {
+          version: VERSION,
+          model: modelId,
+          uptimeMs: Date.now() - startedAt,
+          contextWindow:
+            override?.contextWindowTokens !== undefined
+              ? override.contextWindowTokens.toLocaleString("en-US")
+              : "default",
+          sessionMessages: session.messages.length,
+        };
       },
-      onBeforeExit: () => switchAway(bridge),
-      onStop: () => stopCurrentTurn(),
-    });
-
-    await app.waitUntilExit();
-    firstMount = false;
-
-    if (!settingsRequested) break;
-    await runSettingsMenu({
+      usage: () => {
+        const totals = getSessionUsage(sessions.getOrCreate(currentSessionId));
+        return {
+          calls: totals?.callCount ?? 0,
+          lastModel: totals?.lastModel ?? cfg.agents.defaults.model,
+          promptTokens: totals?.promptTokens ?? 0,
+          completionTokens: totals?.completionTokens ?? 0,
+          totalTokens: totals?.totalTokens ?? 0,
+        };
+      },
+      hasPendingSummary: () => hasPendingSummary(),
+      summarizeSession: () =>
+        summarizeCurrentSession((label) => {
+          if (label === null) bridge.emitEvent({ t: "busy", value: false });
+          else bridge.emitEvent({ t: "busy", value: true, label });
+        }),
+      skipSummary: () => skipSummary(),
+      newSession: () => doNewSession(bridge),
+      listSessions: () => sessionChoices(),
+      switchSession: (key) => doSwitchSession(bridge, key),
+      deleteSession: (key) => doDeleteSession(bridge, key),
+      listProviders: () => providerChoices(),
+      listModels: (provider) => modelChoices(provider),
+      setModel: (provider, modelId) => {
+        const res = settings.setActiveModel(provider, modelId);
+        if (!res.ok) {
+          bridge.emitEvent({ t: "notice", text: res.error, tone: "error" });
+          return { ok: false, error: res.error };
+        }
+        bridge.emitEvent({ t: "notice", text: `Model: ${provider}/${modelId}`, tone: "info" });
+        return { ok: true };
+      },
+    },
+    version: VERSION,
+    model: cfg.agents.defaults.model,
+    workspace: wsDisplay,
+    initialTranscript: buildReplay(sessions.getOrCreate(currentSessionId)),
+    history: cliHistory.all,
+    settings: {
       controller: settings,
       skillsLoader,
       getSession: () => sessions.getOrCreate(currentSessionId),
-    });
-  }
+    },
+    ...(firstRun ? { initialView: { kind: "onboard" as const } } : {}),
+  });
 
-  clearInterval(keepAlive);
+  await app.waitUntilExit();
   await closeAllMcpServers(mcpConnections);
   console.log(styled("Goodbye!", ansi.dim));
 }

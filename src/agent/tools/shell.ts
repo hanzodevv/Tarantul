@@ -147,6 +147,7 @@ export class ExecTool extends Tool {
         tool: this.name,
         action: command,
         reason: guardError,
+        args: params,
       });
       if (!approved) {
         return "Error: The user denied permission to run this command.";

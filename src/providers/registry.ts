@@ -111,7 +111,7 @@ export const PROVIDERS: readonly ProviderSpec[] = [
   spec({
     name: "aihubmix",
     keywords: ["aihubmix"],
-    envKey: "OPENAI_API_KEY",
+    envKey: "AIHUBMIX_API_KEY",
     displayName: "AiHubMix",
     backend: "openai_compat",
     isGateway: true,
@@ -122,37 +122,17 @@ export const PROVIDERS: readonly ProviderSpec[] = [
   spec({
     name: "siliconflow",
     keywords: ["siliconflow"],
-    envKey: "OPENAI_API_KEY",
+    envKey: "SILICONFLOW_API_KEY",
     displayName: "SiliconFlow",
     backend: "openai_compat",
     isGateway: true,
     detectByBaseKeyword: "siliconflow",
-    defaultApiBase: "https://api.siliconflow.cn/v1",
-  }),
-  spec({
-    name: "volcengine",
-    keywords: ["volcengine", "volces", "ark"],
-    envKey: "OPENAI_API_KEY",
-    displayName: "VolcEngine",
-    backend: "openai_compat",
-    isGateway: true,
-    detectByBaseKeyword: "volces",
-    defaultApiBase: "https://ark.cn-beijing.volces.com/api/v3",
-  }),
-  spec({
-    name: "volcengineCodingPlan",
-    keywords: ["volcengine-plan"],
-    envKey: "OPENAI_API_KEY",
-    displayName: "VolcEngine Coding Plan",
-    backend: "openai_compat",
-    isGateway: true,
-    defaultApiBase: "https://ark.cn-beijing.volces.com/api/coding/v3",
-    stripModelPrefix: true,
+    defaultApiBase: "https://api.siliconflow.com/v1",
   }),
   spec({
     name: "byteplus",
     keywords: ["byteplus"],
-    envKey: "OPENAI_API_KEY",
+    envKey: "ARK_API_KEY",
     displayName: "BytePlus",
     backend: "openai_compat",
     isGateway: true,
@@ -160,17 +140,6 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     defaultApiBase: "https://ark.ap-southeast.bytepluses.com/api/v3",
     stripModelPrefix: true,
   }),
-  spec({
-    name: "byteplusCodingPlan",
-    keywords: ["byteplus-plan"],
-    envKey: "OPENAI_API_KEY",
-    displayName: "BytePlus Coding Plan",
-    backend: "openai_compat",
-    isGateway: true,
-    defaultApiBase: "https://ark.ap-southeast.bytepluses.com/api/coding/v3",
-    stripModelPrefix: true,
-  }),
-
   // === Standard providers ===================================================
   spec({
     name: "anthropic",
@@ -230,7 +199,7 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     displayName: "Zhipu AI",
     backend: "openai_compat",
     envExtras: [["ZHIPUAI_API_KEY", "{api_key}"]],
-    defaultApiBase: "https://open.bigmodel.cn/api/paas/v4",
+    defaultApiBase: "https://api.z.ai/api/paas/v4",
   }),
   spec({
     name: "dashscope",
@@ -238,7 +207,7 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     envKey: "DASHSCOPE_API_KEY",
     displayName: "DashScope",
     backend: "openai_compat",
-    defaultApiBase: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    defaultApiBase: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
   }),
   spec({
     name: "moonshot",
@@ -247,7 +216,6 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     displayName: "Moonshot",
     backend: "openai_compat",
     defaultApiBase: "https://api.moonshot.ai/v1",
-    modelOverrides: [["kimi-k2.5", { temperature: 1.0 }]],
   }),
   spec({
     name: "minimax",
@@ -265,15 +233,6 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     backend: "openai_compat",
     defaultApiBase: "https://api.mistral.ai/v1",
   }),
-  spec({
-    name: "stepfun",
-    keywords: ["stepfun", "step"],
-    envKey: "STEPFUN_API_KEY",
-    displayName: "Step Fun",
-    backend: "openai_compat",
-    defaultApiBase: "https://api.stepfun.com/v1",
-  }),
-
   // === Local deployment =====================================================
   spec({
     name: "vllm",
@@ -285,7 +244,7 @@ export const PROVIDERS: readonly ProviderSpec[] = [
   }),
   spec({
     name: "ollama",
-    keywords: ["ollama", "nemotron"],
+    keywords: ["ollama"],
     envKey: "OLLAMA_API_KEY",
     displayName: "Ollama",
     backend: "openai_compat",
@@ -293,15 +252,37 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     detectByBaseKeyword: "11434",
     defaultApiBase: "http://localhost:11434/v1",
   }),
+
+  // === Secondary Routers ====================================================
   spec({
-    name: "ovms",
-    keywords: ["openvino", "ovms"],
-    envKey: "",
-    displayName: "OpenVINO Model Server",
+    name: "gmi",
+    keywords: ["gmi", "gmicloud"],
+    envKey: "GMI_API_KEY",
+    displayName: "GMI Cloud",
     backend: "openai_compat",
-    isDirect: true,
-    isLocal: true,
-    defaultApiBase: "http://localhost:8000/v3",
+    isGateway: true,
+    detectByBaseKeyword: "gmi-serving",
+    defaultApiBase: "https://api.gmi-serving.com/v1",
+  }),
+  spec({
+    name: "tokenrouter",
+    keywords: ["tokenrouter"],
+    envKey: "TOKENROUTER_API_KEY",
+    displayName: "TokenRouter",
+    backend: "openai_compat",
+    isGateway: true,
+    detectByBaseKeyword: "tokenrouter.com",
+    defaultApiBase: "https://api.tokenrouter.com/v1",
+  }),
+  spec({
+    name: "onefast",
+    keywords: ["onefast"],
+    envKey: "ONEFAST_API_KEY",
+    displayName: "OneFast",
+    backend: "openai_compat",
+    isGateway: true,
+    detectByBaseKeyword: "onefast.ai",
+    defaultApiBase: "https://api.onefast.ai/v1",
   }),
 
   // === Auxiliary ============================================================

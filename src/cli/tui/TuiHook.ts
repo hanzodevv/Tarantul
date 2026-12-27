@@ -5,12 +5,12 @@ import { toolCallLabel } from "../render.js";
 import type { UiBridge } from "./types.js";
 
 /**
- * Streaming hook that forwards the agent loop's lifecycle to the Ink UI as
- * {@link UiEvent}s. One instance per turn; the App maps the events to state.
+ * Streaming hook that forwards the agent loop's lifecycle to the UI as
+ * {@link UiEvent}s. One instance per turn; the UI maps the events to state.
  * Each tool call gets a stable id so its running→done transition updates the
- * right live row.
+ * right live row. Renderer-agnostic: used by both the OpenTUI and Ink UIs.
  */
-export class InkHook extends AgentHook {
+export class TuiHook extends AgentHook {
   private toolSeq = 0;
   private readonly idFor = new Map<ToolCallRequest, string>();
   /** True once any assistant text has streamed — lets the caller synthesize a
@@ -56,7 +56,12 @@ export class InkHook extends AgentHook {
   override async onToolStart(_ctx: AgentHookContext, tc: ToolCallRequest): Promise<void> {
     const id = `t${this.toolSeq++}`;
     this.idFor.set(tc, id);
-    this.bridge.emitEvent({ t: "tool-start", id, label: toolCallLabel(tc.name, tc.arguments) });
+    this.bridge.emitEvent({
+      t: "tool-start",
+      id,
+      label: toolCallLabel(tc.name, tc.arguments),
+      name: tc.name,
+    });
     this.bridge.emitEvent({ t: "busy", value: true, label: "Working…" });
   }
 
@@ -70,6 +75,7 @@ export class InkHook extends AgentHook {
     this.bridge.emitEvent({
       t: "tool-end",
       id,
+      name: tc.name,
       ok: event.status === "ok",
       detail: event.detail ?? "",
     });
