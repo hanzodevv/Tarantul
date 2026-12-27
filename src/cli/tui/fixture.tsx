@@ -62,6 +62,13 @@ async function playTurn(bridge: UiBridge): Promise<void> {
   await sleep(200);
   if (stopRequested) return finishStop(bridge, pendingTool);
 
+  for (const chunk of REASONING.match(/.{1,4}/gs) ?? []) {
+    if (stopRequested) return finishStop(bridge, pendingTool);
+    bridge.emitEvent({ t: "reasoning-delta", text: chunk });
+    await sleep(18);
+  }
+  if (stopRequested) return finishStop(bridge, pendingTool);
+
   pendingTool = { id: "t0", name: "memory_search" };
   bridge.emitEvent({
     t: "tool-start",
@@ -113,6 +120,12 @@ interface FixtureSession {
   title: string;
   detail: string;
 }
+
+const REASONING = [
+  "The user wants a summary of the notes about tarantul-engine.",
+  "I should search memory for related notes first, then fetch the linked page,",
+  "and finally answer with the key decisions and the test status.",
+].join(" ");
 
 const DEMO_FILE = "/tmp/tarantul-tui-fixture/notes.md";
 const DEMO_CONTENT = [

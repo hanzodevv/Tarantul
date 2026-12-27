@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/react */
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { type RefObject, memo, useEffect, useMemo } from "react";
+import { type RefObject, memo, useEffect, useMemo, useState } from "react";
 import { glyphs } from "../glyphs.js";
 import { type MdBlock, type MdColor, type MdSpan, parseMarkdown } from "../markdown.js";
 import type { LiveSlice } from "../state.js";
@@ -121,6 +121,29 @@ function UserLine({ text, dimmed }: { text: string; dimmed: boolean }) {
   );
 }
 
+/**
+ * Collapsible model reasoning: collapsed to a single `thinking...` row by
+ * default; clicking anywhere on the block toggles its text.
+ */
+function ThinkingBlock({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const arrow = expanded ? glyphs.chevronDown : glyphs.chevronRight;
+  return (
+    <box flexDirection="column" flexShrink={0} onMouseDown={() => setExpanded((value) => !value)}>
+      <text fg={palette.muted}>{`${arrow} thinking...`}</text>
+      {expanded ? (
+        <box flexDirection="column" flexShrink={0} paddingLeft={2}>
+          {text.split("\n").map((line, i) => (
+            <text key={`${i}:${line}`} fg={palette.muted}>
+              {line.length > 0 ? line : " "}
+            </text>
+          ))}
+        </box>
+      ) : null}
+    </box>
+  );
+}
+
 function AssistantBlock({
   text,
   meta,
@@ -196,6 +219,8 @@ const ItemView = memo(function ItemView({
   switch (item.kind) {
     case "user":
       return <UserLine text={item.text} dimmed={dimmed} />;
+    case "thinking":
+      return <ThinkingBlock text={item.text} />;
     case "assistant": {
       const meta = item.model ? `${item.model} · ${item.time}` : "";
       return <AssistantBlock text={item.text} meta={meta} dimmed={dimmed} />;
@@ -228,11 +253,16 @@ const ItemView = memo(function ItemView({
   }
 });
 
-/** Running tools and the assistant text currently streaming, in that order. */
+/** Running tools, streaming reasoning and the assistant text, in that order. */
 function LiveRegion({ live, dimmed }: { live: LiveSlice; dimmed: boolean }) {
-  if (live.tools.length === 0 && !live.assistant) return null;
+  if (live.tools.length === 0 && !live.assistant && !live.reasoning) return null;
   return (
     <box flexDirection="column" flexShrink={0}>
+      {live.reasoning ? (
+        <box flexDirection="column" flexShrink={0} marginBottom={live.assistant ? 0 : 1}>
+          <ThinkingBlock text={live.reasoning} />
+        </box>
+      ) : null}
       {live.tools.map((tool) => (
         <box key={tool.id} flexDirection="column" flexShrink={0} marginBottom={1}>
           <ToolCard name={tool.name} status="run" dimmed={dimmed} />
@@ -287,7 +317,12 @@ export const Transcript = memo(function Transcript({
         }}
       >
         {items.map((item) => (
-          <box key={item.id} flexDirection="column" flexShrink={0} marginBottom={1}>
+          <box
+            key={item.id}
+            flexDirection="column"
+            flexShrink={0}
+            marginBottom={item.kind === "thinking" ? 0 : 1}
+          >
             <ItemView item={item} dimmed={dimmed} />
           </box>
         ))}

@@ -1,6 +1,6 @@
 import { AgentHook } from "../../agent/hook.js";
 import type { AgentHookContext, ToolEvent } from "../../agent/hook.js";
-import type { ToolCallRequest } from "../../providers/base.js";
+import { type ToolCallRequest, responseReasoningText } from "../../providers/base.js";
 import { toolCallLabel } from "../render.js";
 import type { UiBridge } from "./types.js";
 
@@ -16,6 +16,8 @@ export class TuiHook extends AgentHook {
   /** True once any assistant text has streamed — lets the caller synthesize a
    *  final block for providers that return content without streaming. */
   didStream = false;
+  /** True once reasoning streamed in the current iteration (avoid duplicate fallback). */
+  private didReasoning = false;
 
   constructor(
     private readonly bridge: UiBridge,
@@ -30,11 +32,18 @@ export class TuiHook extends AgentHook {
 
   override async beforeIteration(_ctx: AgentHookContext): Promise<void> {
     this.didStream = false;
+    this.didReasoning = false;
     this.bridge.emitEvent({ t: "busy", value: true, label: "Thinking…" });
   }
 
   override async beforeExecuteTools(_ctx: AgentHookContext): Promise<void> {
     this.bridge.emitEvent({ t: "busy", value: true, label: "Working…" });
+  }
+
+  override async onReasoning(_ctx: AgentHookContext, delta: string): Promise<void> {
+    if (!delta) return;
+    this.didReasoning = true;
+    this.bridge.emitEvent({ t: "reasoning-delta", text: delta });
   }
 
   override async onStream(_ctx: AgentHookContext, delta: string): Promise<void> {
@@ -47,7 +56,16 @@ export class TuiHook extends AgentHook {
     }
   }
 
-  override async onStreamEnd(_ctx: AgentHookContext, opts: { resuming: boolean }): Promise<void> {
+  override async onStreamEnd(ctx: AgentHookContext, opts: { resuming: boolean }): Promise<void> {
+    // Providers that return reasoning without streaming deltas still get a
+    // thinking block (e.g. non-streaming fallbacks or buffered responses).
+    if (!this.didReasoning && ctx.response) {
+      const reasoning = responseReasoningText(ctx.response);
+      if (reasoning) {
+        this.didReasoning = true;
+        this.bridge.emitEvent({ t: "reasoning-delta", text: reasoning });
+      }
+    }
     // A "resuming" stream end is an intermediate turn boundary (the model will
     // call tools and continue), so only the final one closes the block.
     if (!opts.resuming) this.bridge.emitEvent({ t: "assistant-end", model: this.model });

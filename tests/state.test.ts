@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import {
+  type LiveSlice,
+  type TranscriptSlice,
+  type UiSlice,
   appSliceReduce,
   applyUiEvent,
   deleteBeforeCursor,
@@ -12,9 +15,6 @@ import {
   moveCursorLeft,
   moveCursorRight,
   resetInput,
-  type LiveSlice,
-  type TranscriptSlice,
-  type UiSlice,
 } from "../src/cli/tui/state.js";
 import type { TranscriptItem, UiEvent } from "../src/cli/tui/types.js";
 
@@ -107,6 +107,72 @@ describe("applyUiEvent — transcript + live slices", () => {
     const before = applyUiEvent(t, l, { t: "assistant-delta", text: "" });
     expect(before.live.assistant).toBe("");
     expect(before.transcript).toBe(t);
+  });
+
+  it("reasoning-delta accumulates into the live reasoning slice", () => {
+    const t = emptyTranscript();
+    const l = emptyLive();
+    const out = applyUiEvent(t, l, { t: "reasoning-delta", text: "Think " });
+    expect(out.transcript.items).toHaveLength(0);
+    expect(out.live.reasoning).toBe("Think ");
+    expect(out.live.assistant).toBe("");
+    const more = applyUiEvent(out.transcript, out.live, { t: "reasoning-delta", text: "more" });
+    expect(more.live.reasoning).toBe("Think more");
+  });
+
+  it("reasoning-delta with empty text is a no-op", () => {
+    const t = emptyTranscript();
+    const l = emptyLive();
+    const out = applyUiEvent(t, l, { t: "reasoning-delta", text: "" });
+    expect(out.live).toBe(l);
+    expect(out.transcript).toBe(t);
+  });
+
+  it("assistant-end flushes thinking before the assistant item", () => {
+    let t = emptyTranscript();
+    let l = emptyLive();
+    ({ live: l } = applyUiEvent(t, l, { t: "reasoning-delta", text: "Plan the reply" }));
+    ({ live: l } = applyUiEvent(t, l, { t: "assistant-delta", text: "Hi there" }));
+    ({ transcript: t, live: l } = applyUiEvent(t, l, { t: "assistant-end", model: "gpt-x" }));
+    expect(l.reasoning).toBe("");
+    expect(l.assistant).toBe("");
+    expect(t.items).toHaveLength(2);
+    expect(t.items[0]).toMatchObject({ id: 1, kind: "thinking", text: "Plan the reply" });
+    expect(t.items[1]).toMatchObject({
+      id: 2,
+      kind: "assistant",
+      text: "Hi there",
+      model: "gpt-x",
+    });
+    expect(t.nextId).toBe(3);
+  });
+
+  it("assistant-end with only reasoning flushes a thinking item", () => {
+    let t = emptyTranscript();
+    let l = emptyLive();
+    ({ live: l } = applyUiEvent(t, l, { t: "reasoning-delta", text: "Only thoughts" }));
+    ({ transcript: t, live: l } = applyUiEvent(t, l, { t: "assistant-end", model: "gpt-x" }));
+    expect(l.reasoning).toBe("");
+    expect(t.items).toHaveLength(1);
+    expect(t.items[0]).toMatchObject({ kind: "thinking", text: "Only thoughts" });
+  });
+
+  it("tool-start flushes pending thinking before the assistant text and tool", () => {
+    let t = emptyTranscript();
+    let l = emptyLive();
+    ({ live: l } = applyUiEvent(t, l, { t: "reasoning-delta", text: "Need a tool" }));
+    ({ live: l } = applyUiEvent(t, l, { t: "assistant-delta", text: "Calling…" }));
+    ({ transcript: t, live: l } = applyUiEvent(t, l, {
+      t: "tool-start",
+      id: "t1",
+      label: "shell",
+    }));
+    expect(l.reasoning).toBe("");
+    expect(l.assistant).toBe("");
+    expect(t.items.map((item) => item.kind)).toEqual(["thinking", "assistant"]);
+    expect(t.items[0]).toMatchObject({ id: 1, text: "Need a tool" });
+    expect(t.items[1]).toMatchObject({ id: 2, text: "Calling…" });
+    expect(l.tools).toHaveLength(1);
   });
 
   it("assistant-end flushes live assistant into a finalized transcript item", () => {
@@ -310,12 +376,18 @@ describe("appSliceReduce — combined transcript+live reducer", () => {
     ];
     let s = {
       transcript: initialTranscriptSlice(3, items),
-      live: { ...initialLiveSlice, assistant: "leftover", tools: [{ id: "x", label: "l", name: "l" }] },
+      live: {
+        ...initialLiveSlice,
+        assistant: "leftover",
+        reasoning: "leftover reasoning",
+        tools: [{ id: "x", label: "l", name: "l" }],
+      },
     };
     s = appSliceReduce(s, { type: "event", e: { t: "clear" } });
     expect(s.transcript.items).toHaveLength(0);
     expect(s.transcript.generation).toBe(1);
     expect(s.live.assistant).toBe("");
+    expect(s.live.reasoning).toBe("");
     expect(s.live.tools).toHaveLength(0);
   });
 
@@ -338,6 +410,22 @@ describe("appSliceReduce — combined transcript+live reducer", () => {
     expect(second.kind).toBe("assistant");
     expect((second as { model: string }).model).toBe("");
     expect((second as { time: string }).time).toBe("");
+  });
+
+  it("replay inserts persisted reasoning as a thinking item before the assistant", () => {
+    let s = seed();
+    s = appSliceReduce(s, {
+      type: "event",
+      e: {
+        t: "replay",
+        entries: [
+          { role: "user", text: "q" },
+          { role: "assistant", text: "a", reasoning: "persisted thought" },
+        ],
+      },
+    });
+    expect(s.transcript.items.map((item) => item.kind)).toEqual(["user", "thinking", "assistant"]);
+    expect(s.transcript.items[1]).toMatchObject({ kind: "thinking", text: "persisted thought" });
   });
 
   it("submit-user pushes a user item and does not touch live", () => {
@@ -373,7 +461,12 @@ describe("historyPrev / historyNext — pure input history navigation", () => {
   });
 
   it("historyNext advances and clears the input when moving past the last entry", () => {
-    const ui: UiSlice = { ...initialUiSlice, histIdx: entries.length - 1, input: "third", cursor: 5 };
+    const ui: UiSlice = {
+      ...initialUiSlice,
+      histIdx: entries.length - 1,
+      input: "third",
+      cursor: 5,
+    };
     const next = historyNext(ui, entries);
     expect(next).not.toBeNull();
     expect(next!.histIdx).toBe(entries.length);

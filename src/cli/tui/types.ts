@@ -9,6 +9,7 @@ import { EventEmitter } from "node:events";
 /** A finalized transcript entry. */
 export type TranscriptItem =
   | { id: number; kind: "user"; text: string }
+  | { id: number; kind: "thinking"; text: string }
   | { id: number; kind: "assistant"; text: string; model: string; time: string }
   | { id: number; kind: "tool"; label: string; name: string; ok: boolean; detail: string }
   | { id: number; kind: "notice"; text: string; tone: "info" | "error" }
@@ -68,11 +69,14 @@ export interface SelectorSpec {
 export interface ReplayEntry {
   role: "user" | "assistant";
   text: string;
+  /** Persisted model reasoning for an assistant line, when present. */
+  reasoning?: string;
 }
 
 /** Events the turn runner pushes to the UI via {@link UiBridge}. */
 export type UiEvent =
   | { t: "assistant-delta"; text: string }
+  | { t: "reasoning-delta"; text: string }
   | { t: "assistant-end"; model: string }
   | { t: "tool-start"; id: string; label: string; name?: string }
   | { t: "tool-end"; id: string; ok: boolean; detail: string; name?: string }

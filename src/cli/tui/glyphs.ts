@@ -20,6 +20,9 @@ export interface Glyphs {
   warn: string;
   /** Key legend arrows. */
   upDown: string;
+  /** Collapsible block markers (collapsed / expanded). */
+  chevronRight: string;
+  chevronDown: string;
 }
 
 const UNICODE: Glyphs = {
@@ -32,6 +35,8 @@ const UNICODE: Glyphs = {
   tree: "└",
   warn: "!",
   upDown: "↑↓",
+  chevronRight: "▸",
+  chevronDown: "▾",
 };
 
 const ASCII: Glyphs = {
@@ -44,6 +49,8 @@ const ASCII: Glyphs = {
   tree: "\\",
   warn: "!",
   upDown: "up/down",
+  chevronRight: ">",
+  chevronDown: "v",
 };
 
 export function createGlyphs(ascii: boolean): Glyphs {

@@ -120,6 +120,9 @@ export function createInitialState(init: TuiInit): TuiState {
   const items: TranscriptItem[] = [];
   let nextId = 1;
   for (const entry of init.entries) {
+    if (entry.role === "assistant" && entry.reasoning) {
+      items.push({ id: nextId++, kind: "thinking", text: entry.reasoning });
+    }
     items.push(
       entry.role === "user"
         ? { id: nextId++, kind: "user", text: entry.text }
@@ -309,17 +312,22 @@ export interface TuiStore {
   getState: () => TuiState;
   dispatch: (action: TuiAction) => void;
   subscribe: (listener: () => void) => () => void;
-  /** Feed one UiEvent. Assistant deltas are coalesced into ~33 ms frames. */
+  /** Feed one UiEvent. Streamed assistant/reasoning deltas are coalesced into ~33 ms frames. */
   pushEvent: (event: UiEvent) => void;
-  /** Emit the pending assistant delta right away (before a submit or a quit). */
+  /** Emit the pending streamed deltas right away (before a submit or a quit). */
   flush: () => void;
   dispose: () => void;
+}
+
+interface PendingDelta {
+  kind: "assistant" | "reasoning";
+  text: string;
 }
 
 export function createTuiStore(init: TuiInit): TuiStore {
   let state = createInitialState(init);
   const listeners = new Set<() => void>();
-  let pending = "";
+  let pending: PendingDelta[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const set = (next: TuiState): void => {
@@ -335,17 +343,35 @@ export function createTuiStore(init: TuiInit): TuiStore {
       clearTimeout(timer);
       timer = null;
     }
-    if (!pending) return;
-    const text = pending;
-    pending = "";
-    dispatch({ type: "event", e: { t: "assistant-delta", text } });
+    if (pending.length === 0) return;
+    const chunks = pending;
+    pending = [];
+    for (const chunk of chunks) {
+      dispatch({
+        type: "event",
+        e:
+          chunk.kind === "assistant"
+            ? { t: "assistant-delta", text: chunk.text }
+            : { t: "reasoning-delta", text: chunk.text },
+      });
+    }
+  };
+
+  const pushDelta = (kind: PendingDelta["kind"], text: string): void => {
+    if (!text) return;
+    const last = pending[pending.length - 1];
+    if (last && last.kind === kind) last.text += text;
+    else pending.push({ kind, text });
+    if (timer === null) timer = setTimeout(flush, STREAM_FLUSH_MS);
   };
 
   const pushEvent = (event: UiEvent): void => {
     if (event.t === "assistant-delta") {
-      if (!event.text) return;
-      pending += event.text;
-      if (timer === null) timer = setTimeout(flush, STREAM_FLUSH_MS);
+      pushDelta("assistant", event.text);
+      return;
+    }
+    if (event.t === "reasoning-delta") {
+      pushDelta("reasoning", event.text);
       return;
     }
     // Every other event must see all text streamed before it, so flush first.
@@ -378,7 +404,7 @@ export function createTuiStore(init: TuiInit): TuiStore {
     dispose: () => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      pending = "";
+      pending = [];
       // Never leave an awaiting tool call or selector hanging on teardown.
       if (state.permission) {
         const prompt = state.permission;

@@ -28,6 +28,8 @@ export interface TranscriptSlice {
 export interface LiveSlice {
   /** Accumulated assistant text currently being streamed. Empty when idle. */
   assistant: string;
+  /** Accumulated model reasoning currently being streamed. Empty when idle. */
+  reasoning: string;
   /** Tools currently executing (shown in the live region). */
   tools: RunningTool[];
   /** True while the agent is mid-turn. */
@@ -62,6 +64,7 @@ export interface AppState {
 
 export const initialLiveSlice: LiveSlice = {
   assistant: "",
+  reasoning: "",
   tools: [],
   busy: false,
   busyLabel: null,
@@ -106,6 +109,10 @@ function bareAssistant(id: number, text: string): TranscriptItem {
   return { id, kind: "assistant", text, model: "", time: "" };
 }
 
+function pushThinking(transcript: TranscriptSlice, text: string): TranscriptSlice {
+  return push(transcript, { id: transcript.nextId, kind: "thinking", text });
+}
+
 /** Tool name from a `name(arg)` chip, for events that carry no explicit name. */
 function labelName(label: string): string {
   const i = label.indexOf("(");
@@ -128,27 +135,42 @@ export function applyUiEvent(
       if (!event.text) return { transcript, live };
       return { transcript, live: { ...live, assistant: live.assistant + event.text } };
 
+    case "reasoning-delta":
+      if (!event.text) return { transcript, live };
+      return { transcript, live: { ...live, reasoning: live.reasoning + event.text } };
+
     case "assistant-end": {
-      if (!live.assistant) return { transcript, live };
-      return {
-        transcript: push(transcript, {
-          id: transcript.nextId,
+      let nextTranscript = transcript;
+      let nextLive = live;
+      if (live.reasoning) {
+        nextTranscript = pushThinking(nextTranscript, live.reasoning);
+        nextLive = { ...nextLive, reasoning: "" };
+      }
+      if (live.assistant) {
+        nextTranscript = push(nextTranscript, {
+          id: nextTranscript.nextId,
           kind: "assistant",
           text: live.assistant,
           model: event.model,
           time: timeStamp(),
-        }),
-        live: { ...live, assistant: "" },
-      };
+        });
+        nextLive = { ...nextLive, assistant: "" };
+      }
+      if (nextTranscript === transcript) return { transcript, live };
+      return { transcript: nextTranscript, live: nextLive };
     }
 
     case "tool-start": {
-      // Flush any pending assistant text first so tool lines stay in order.
+      // Flush any pending reasoning + assistant text first so blocks stay in order.
       let nextTranscript = transcript;
       let nextLive = live;
+      if (live.reasoning) {
+        nextTranscript = pushThinking(nextTranscript, live.reasoning);
+        nextLive = { ...nextLive, reasoning: "" };
+      }
       if (live.assistant) {
-        nextTranscript = push(transcript, bareAssistant(transcript.nextId, live.assistant));
-        nextLive = { ...live, assistant: "" };
+        nextTranscript = push(nextTranscript, bareAssistant(nextTranscript.nextId, live.assistant));
+        nextLive = { ...nextLive, assistant: "" };
       }
       return {
         transcript: nextTranscript,
@@ -208,14 +230,18 @@ export function applyUiEvent(
     case "replay": {
       // Resume-context seed: append user/assistant entries as finalized items
       // with empty model/time (these lines pre-date the current session and
-      // therefore carry no footer metadata).
+      // therefore carry no footer metadata). Persisted reasoning goes into a
+      // collapsed thinking item before its assistant line.
       let next = transcript;
       for (const entry of event.entries) {
+        if (entry.role === "assistant" && entry.reasoning) {
+          next = pushThinking(next, entry.reasoning);
+        }
         const item: TranscriptItem =
           entry.role === "user"
             ? { id: next.nextId, kind: "user", text: entry.text }
             : { id: next.nextId, kind: "assistant", text: entry.text, model: "", time: "" };
-        next = { ...next, nextId: next.nextId + 1, items: [...next.items, item] };
+        next = push(next, item);
       }
       return { transcript: next, live };
     }
@@ -223,7 +249,7 @@ export function applyUiEvent(
     case "clear":
       return {
         transcript: { ...transcript, items: [], generation: transcript.generation + 1 },
-        live: { ...live, assistant: "", tools: [] },
+        live: { ...live, assistant: "", reasoning: "", tools: [] },
       };
 
     default:

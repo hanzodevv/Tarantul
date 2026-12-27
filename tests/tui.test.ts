@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { RGBA } from "@opentui/core";
+import { TuiHook } from "../src/cli/tui/TuiHook.js";
 import { COMMANDS, filterCommands, findCommand } from "../src/cli/tui/commands.js";
 import { buildPermissionDiff, diffLines } from "../src/cli/tui/diff.js";
 import {
@@ -28,7 +29,8 @@ import {
   tuiReduce,
 } from "../src/cli/tui/store.js";
 import { createPalette, detectColorDepth, tokens } from "../src/cli/tui/theme.js";
-import type { SelectorSpec } from "../src/cli/tui/types.js";
+import type { SelectorSpec, UiEvent } from "../src/cli/tui/types.js";
+import { UiBridge } from "../src/cli/tui/types.js";
 
 const SELECTOR: SelectorSpec = {
   title: "Pick",
@@ -433,6 +435,35 @@ describe("store", () => {
     store.dispose();
   });
 
+  it("coalesces reasoning deltas and flushes thinking before assistant/tool", () => {
+    const store = createTuiStore({ entries: [], history: [] });
+    store.pushEvent({ t: "reasoning-delta", text: "thin" });
+    store.pushEvent({ t: "reasoning-delta", text: "king" });
+    expect(store.getState().live.reasoning).toBe("");
+    store.pushEvent({ t: "assistant-delta", text: "answer" });
+    store.pushEvent({ t: "tool-start", id: "t1", label: "exec(ls)", name: "exec" });
+    const items = store.getState().transcript.items;
+    expect(items.map((item) => item.kind)).toEqual(["thinking", "assistant"]);
+    expect(items[0]).toMatchObject({ kind: "thinking", text: "thinking" });
+    expect(items[1]).toMatchObject({ kind: "assistant", text: "answer" });
+    expect(store.getState().live.reasoning).toBe("");
+    expect(store.getState().live.assistant).toBe("");
+    expect(store.getState().live.tools[0]).toMatchObject({ id: "t1", name: "exec" });
+    store.dispose();
+  });
+
+  it("seeds replay entries with reasoning as collapsed thinking items", () => {
+    const store = createTuiStore({
+      entries: [{ role: "assistant", text: "answer", reasoning: "thought" }],
+      history: [],
+    });
+    expect(store.getState().transcript.items.map((item) => item.kind)).toEqual([
+      "thinking",
+      "assistant",
+    ]);
+    store.dispose();
+  });
+
   it("routes select events to a modal with a working resolver", () => {
     const store = createTuiStore({ entries: [], history: [] });
     let answer: number | null | undefined;
@@ -462,6 +493,68 @@ describe("store", () => {
     expect(store.getState().transcript.items).toHaveLength(0);
     expect(store.getState().follow).toBe(true);
     store.dispose();
+  });
+});
+
+describe("TuiHook reasoning", () => {
+  it("streams reasoning deltas and does not duplicate the response fallback", async () => {
+    const bridge = new UiBridge();
+    const events: UiEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    const hook = new TuiHook(bridge, "claude-sonnet");
+    const ctx = { iteration: 0, messages: [] };
+    await hook.beforeIteration(ctx);
+    await hook.onReasoning(ctx, "think ");
+    await hook.onReasoning(ctx, "more");
+    await hook.onStream(ctx, "answer");
+    await hook.onStreamEnd(
+      {
+        ...ctx,
+        response: {
+          content: "answer",
+          toolCalls: [],
+          finishReason: "stop",
+          usage: {},
+          reasoningContent: "think more",
+        },
+      },
+      { resuming: false },
+    );
+    expect(events.filter((event) => event.t === "reasoning-delta")).toEqual([
+      { t: "reasoning-delta", text: "think " },
+      { t: "reasoning-delta", text: "more" },
+    ]);
+    expect(events[events.length - 1]).toEqual({ t: "assistant-end", model: "claude-sonnet" });
+  });
+
+  it("falls back to response reasoning (including Anthropic thinking blocks)", async () => {
+    const bridge = new UiBridge();
+    const events: UiEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    const hook = new TuiHook(bridge, "claude-sonnet");
+    const ctx = { iteration: 0, messages: [] };
+    await hook.beforeIteration(ctx);
+    await hook.onStreamEnd(
+      {
+        ...ctx,
+        response: {
+          content: "answer",
+          toolCalls: [],
+          finishReason: "stop",
+          usage: {},
+          thinkingBlocks: [
+            { type: "thinking", thinking: "first" },
+            { type: "thinking", thinking: "second" },
+          ],
+        },
+      },
+      { resuming: true },
+    );
+    expect(events.filter((event) => event.t === "reasoning-delta")).toEqual([
+      { t: "reasoning-delta", text: "first\n\nsecond" },
+    ]);
+    // resuming=true does not close the assistant block yet.
+    expect(events.some((event) => event.t === "assistant-end")).toBe(false);
   });
 });
 

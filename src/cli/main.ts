@@ -753,6 +753,21 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     }
   }
 
+  // Persisted reasoning for an assistant session message, when present.
+  function reasoningFromMessage(m: Record<string, unknown>): string | null {
+    const rc = m["reasoning_content"];
+    if (typeof rc === "string" && rc.trim().length > 0) return rc;
+    const blocks = m["thinking_blocks"];
+    if (!Array.isArray(blocks)) return null;
+    const parts: string[] = [];
+    for (const block of blocks) {
+      if (typeof block !== "object" || block === null) continue;
+      const thinking = (block as Record<string, unknown>)["thinking"];
+      if (typeof thinking === "string" && thinking.length > 0) parts.push(thinking);
+    }
+    return parts.length > 0 ? parts.join("\n\n") : null;
+  }
+
   // Last N user/assistant lines of a session, for resume-context replay.
   function buildReplay(session: Session, limit = 10): ReplayEntry[] {
     return session.messages
@@ -763,7 +778,12 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
           (m["content"] as string).trim() !== "",
       )
       .slice(-limit)
-      .map((m) => ({ role: m["role"] as "user" | "assistant", text: m["content"] as string }));
+      .map((m) => {
+        const role = m["role"] as "user" | "assistant";
+        const text = m["content"] as string;
+        const reasoning = role === "assistant" ? reasoningFromMessage(m) : null;
+        return reasoning ? { role, text, reasoning } : { role, text };
+      });
   }
 
   // --- session / model cores: exposed to the TUI through TuiActions ---
