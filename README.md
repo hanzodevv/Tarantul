@@ -310,7 +310,7 @@ bun run format           # biome format --write
 
 - Relative imports use a `.js` extension even for `.ts` files (`moduleResolution: bundler`).
 - The `@/*` path alias maps to `src/*`.
-- 619 tests across 20 files (`agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`).
+- 632 tests across 20 files (`agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`).
 
 ---
 

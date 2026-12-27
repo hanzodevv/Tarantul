@@ -57,9 +57,9 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/run.tsx` | `mountTui()` / `isTuiAvailable()` — mounts the app via `screen.ts`. |
 | `src/cli/tui/screen.ts` | `mountScreen()`: alternate screen, logging silenced, clean destroy (`renderer.closed`). |
 | `src/cli/tui/types.ts` | `UiBridge`, `UiEvent`, `TranscriptItem`, `SelectorSpec`, `PermissionPrompt` — the agent ↔ UI contract. |
-| `src/cli/tui/TuiHook.ts` | `AgentHook` → `UiEvent`s (stream deltas, tool start/end with names, busy labels); `didStream`. |
-| `src/cli/tui/state.ts` | Slices (`TranscriptSlice`, `LiveSlice`, `UiSlice`) + `applyUiEvent` reducer + input helpers. |
-| `src/cli/tui/store.ts` | `TuiState` (draft, history, modal queue, permission, message queue, palette, view, toasts), reducers, 33 ms delta coalescing, `askModal` / `answerModal` / `answerPermission`, `useTuiSelector`. |
+| `src/cli/tui/TuiHook.ts` | `AgentHook` → `UiEvent`s (stream deltas, reasoning deltas, tool start/end with names, busy labels); `didStream`. |
+| `src/cli/tui/state.ts` | Slices (`TranscriptSlice`, `LiveSlice`, `UiSlice`) + `applyUiEvent` reducer + input helpers; live reasoning buffer and thinking items. |
+| `src/cli/tui/store.ts` | `TuiState` (draft, history, modal queue, permission, message queue, palette, view, toasts), reducers, 33 ms delta coalescing (assistant + reasoning), `askModal` / `answerModal` / `answerPermission`, `useTuiSelector`. |
 | `src/cli/tui/actions.ts` | `TuiActions`: the imperative surface `main.ts` hands to the TUI. |
 | `src/cli/tui/App.tsx` | Frame, views, keymap, overlays, composer wiring, queue drain, model picker flow, leave flow. |
 | `src/cli/tui/commands.ts` | Single command registry (help, autocomplete, palette, submit). |
@@ -75,7 +75,7 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/views/model-wizard.tsx` | Full-screen step-by-step Add/Edit model wizard. |
 | `src/cli/tui/onboarding.ts` | Curated providers + lookups for the wizard. |
 | `src/cli/tui/views/onboard.tsx` | Onboarding view, standalone `OnboardingScreen`, `runOnboardingTui`. |
-| `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
+| `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live, collapsible thinking blocks), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
 | `src/cli/tui/fixture.tsx` | Scripted demo with no provider/network (`bun run tui:fixture`). |
 | `src/cli/render.ts` | Non-TUI output: `printResponse` / `printProgress` / drag-and-drop markdown ANSI (used by `-m` and pipes). |
 
@@ -93,7 +93,7 @@ permission         ─▶ { t: "permission", prompt }  ─▶ store.permission �
 selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue) ─▶ Modal ─▶ answerModal(index|null)
 ```
 
-- `UiEvent`s are additive: `assistant-delta/end`, `tool-start/end` (with raw
+- `UiEvent`s are additive: `assistant-delta/end`, `reasoning-delta`, `tool-start/end` (with raw
   `name`), `notice`, `busy`, `replay`, `clear`, plus `permission`.
 - `main.ts` owns turns (`runTurnTui`), persistence, memory consolidation,
   session switching/deletion and provider rebuilds (`SettingsController`
@@ -191,6 +191,29 @@ path, a diff for `write_file`/`edit_file` (`+`/`-` on diff backgrounds) and
 Yes / Yes, and don't ask again this session / No. Esc = No, clicking outside
 does nothing, and Enter is ignored for the first 300 ms.
 
+## Thinking blocks
+
+When the model streams reasoning — OpenAI-compatible `reasoning_content` /
+`reasoning` deltas or Anthropic `thinking_delta` events — the TUI shows a
+collapsible `▸ thinking...` block above the answer (or before the tool card for
+a tool-calling iteration). It is collapsed by default; clicking anywhere on the
+block toggles between `▸ thinking...` (hidden) and `▾ thinking...` (its text,
+dimmed and indented).
+
+- Providers pass reasoning through `ChatStreamOptions.onReasoningDelta`; the
+  runner forwards it to `AgentHook.onReasoning`; `TuiHook` emits
+  `{ t: "reasoning-delta", text }` and falls back to
+  `responseReasoningText(ctx.response)` when a provider returns
+  `reasoningContent`/`thinkingBlocks` without streaming deltas.
+- Live reasoning accumulates in `LiveSlice.reasoning` (coalesced with
+  assistant deltas in 33 ms frames) and is rendered in the live region; on
+  `assistant-end` or `tool-start` it flushes into a `thinking` transcript item
+  before the assistant text/tool. Stopping mid-reasoning keeps the partial
+  thinking block.
+- Session messages persist `reasoning_content`/`thinking_blocks`; `buildReplay`
+  carries that reasoning into `ReplayEntry.reasoning`, and replaying a session
+  recreates the collapsed thinking items.
+
 ## Design system
 
 - Tokens in `theme.ts` are sampled from `refactoring-docs/design/*.png`
@@ -216,9 +239,11 @@ does nothing, and Enter is ignored for the first 300 ms.
 
 ## Testing
 
-- `tests/state.test.ts` — slices, `applyUiEvent`, input helpers.
+- `tests/state.test.ts` — slices, `applyUiEvent` (incl. reasoning/thinking
+  flushing), input helpers.
 - `tests/tui.test.ts` — theme, keymap, commands, formatters, markdown, store
-  (queue, modal queue, permission, toasts, palette).
+  (queue, modal queue, permission, toasts, palette, reasoning coalescing,
+  `TuiHook` reasoning).
 - `tests/settings-registry.test.ts` — settings sections/fields/edits against a
   real `SettingsController`, provider detail, model wizard helpers, onboarding
   helpers.
