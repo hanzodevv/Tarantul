@@ -12,7 +12,11 @@ import { saveConfig } from "./loader.js";
 import {
   type Config,
   ConfigSchema,
+  ModelConfigSchema,
+  type ModelConfig,
   type ProviderConfig,
+  REASONING_EFFORTS,
+  type ReasoningEffort,
   getProviderName,
   resolveActiveModel,
 } from "./schema.js";
@@ -51,7 +55,16 @@ export interface ProviderListEntry {
 
 export type SettingsResult = { ok: true } | { ok: false; error: string };
 
-const REASONING_EFFORTS = ["low", "medium", "high"] as const;
+/** Fields the settings model wizard edits; omitted optional fields inherit or clear overrides. */
+export interface ModelConfigInput {
+  id: string;
+  displayName?: string;
+  maxTokens?: number;
+  contextWindowTokens?: number;
+  temperature?: number;
+  reasoningEffort?: ReasoningEffort | null;
+  reasoningVariants?: ReasoningEffort[];
+}
 
 // ---------------------------------------------------------------------------
 // SettingsController
@@ -125,6 +138,35 @@ export class SettingsController {
     return (providers[spec.name]?.models ?? []).map((m) => m.id);
   }
 
+  /** Full model entries configured under a provider (copies, safe for UI reads). */
+  providerModelEntries(providerName: string): ModelConfig[] {
+    const spec = findByName(providerName);
+    if (!spec) return [];
+    const providers = this.cfg.providers as Record<string, ProviderConfig>;
+    return (providers[spec.name]?.models ?? []).map((m) => ({
+      ...m,
+      ...(m.reasoningVariants ? { reasoningVariants: [...m.reasoningVariants] } : {}),
+    }));
+  }
+
+  /** Display name for a model, or null when none is configured / the model is unknown. */
+  modelDisplayName(providerName: string, modelId: string): string | null {
+    const spec = findByName(providerName);
+    if (!spec) return null;
+    const models = (this.cfg.providers as Record<string, ProviderConfig>)[spec.name]?.models ?? [];
+    const bare = modelId.includes("/") ? modelId.split("/").slice(1).join("/") : modelId;
+    const entry = models.find((m) => m.id === modelId) ?? models.find((m) => m.id === bare);
+    const name = entry?.displayName?.trim();
+    return name && name.length > 0 ? name : null;
+  }
+
+  /** Display name of the active model (null when it has none or is unconfigured). */
+  activeModelDisplayName(): string | null {
+    const active = resolveActiveModel(this.cfg);
+    if (!active.provider) return null;
+    return this.modelDisplayName(active.provider, active.model);
+  }
+
   /** Read a dotted config path (e.g. "agents.defaults.temperature"). */
   getValue(path: string): unknown {
     const keys = path.split(".").filter(Boolean);
@@ -196,6 +238,87 @@ export class SettingsController {
     this.persist();
     this.hooks.onProviderChange?.();
     return { ok: true };
+  }
+
+  /**
+   * Add a model entry under `providerName`. Validates uniqueness and the model
+   * schema, persists, and rebuilds the provider (the active model is unchanged).
+   */
+  addModel(providerName: string, input: ModelConfigInput): SettingsResult {
+    const spec = findByName(providerName);
+    if (!spec) return { ok: false, error: `Unknown provider: ${providerName}` };
+    const entry = (this.cfg.providers as Record<string, ProviderConfig>)[spec.name];
+    if (!entry) return { ok: false, error: `Unknown provider: ${providerName}` };
+    const id = input.id.trim();
+    if (!id) return { ok: false, error: "Model id cannot be empty." };
+    if (entry.models.some((m) => m.id === id)) {
+      return { ok: false, error: `Model "${id}" already exists under ${spec.name}.` };
+    }
+    const candidate: Record<string, unknown> = { id };
+    this.applyModelInput(candidate, input);
+    const checked = validateModelCandidate(candidate);
+    if (!checked.ok) return checked;
+    entry.models.push(checked.model);
+    this.persist();
+    this.hooks.onProviderChange?.();
+    return { ok: true };
+  }
+
+  /**
+   * Edit an existing model entry. Generation fields outside the wizard's set
+   * are preserved; renaming the active model keeps `agents.defaults.model` valid.
+   */
+  updateModel(providerName: string, originalId: string, input: ModelConfigInput): SettingsResult {
+    const spec = findByName(providerName);
+    if (!spec) return { ok: false, error: `Unknown provider: ${providerName}` };
+    const entry = (this.cfg.providers as Record<string, ProviderConfig>)[spec.name];
+    if (!entry) return { ok: false, error: `Unknown provider: ${providerName}` };
+    const index = entry.models.findIndex((m) => m.id === originalId);
+    const existing = index >= 0 ? entry.models[index] : undefined;
+    if (!existing) return { ok: false, error: `Model "${originalId}" not found under ${spec.name}.` };
+    const id = input.id.trim();
+    if (!id) return { ok: false, error: "Model id cannot be empty." };
+    if (entry.models.some((m, i) => i !== index && m.id === id)) {
+      return { ok: false, error: `Model "${id}" already exists under ${spec.name}.` };
+    }
+    const candidate: Record<string, unknown> = { ...existing, id };
+    this.applyModelInput(candidate, input);
+    const checked = validateModelCandidate(candidate);
+    if (!checked.ok) return checked;
+
+    const activeBefore = resolveActiveModel(this.cfg);
+    const wasActive =
+      activeBefore.provider === spec.name &&
+      (activeBefore.model === originalId || bareModelId(activeBefore.model) === originalId);
+    entry.models[index] = checked.model;
+    if (id !== originalId && wasActive) {
+      const raw = this.cfg.agents.defaults.model;
+      this.cfg.agents.defaults.model = raw.includes("/") ? `${spec.name}/${id}` : id;
+    }
+    this.persist();
+    this.hooks.onProviderChange?.();
+    return { ok: true };
+  }
+
+  private applyModelInput(target: Record<string, unknown>, input: ModelConfigInput): void {
+    const displayName = input.displayName?.trim() ?? "";
+    if (displayName.length > 0) target["displayName"] = displayName;
+    else delete target["displayName"];
+
+    const applyOptional = (key: string, value: number | undefined): void => {
+      if (value === undefined) delete target[key];
+      else target[key] = value;
+    };
+    applyOptional("maxTokens", input.maxTokens);
+    applyOptional("contextWindowTokens", input.contextWindowTokens);
+    applyOptional("temperature", input.temperature);
+
+    if (input.reasoningEffort === undefined) delete target["reasoningEffort"];
+    else target["reasoningEffort"] = input.reasoningEffort;
+
+    const variants = input.reasoningVariants;
+    if (variants === undefined) delete target["reasoningVariants"];
+    else target["reasoningVariants"] = REASONING_EFFORTS.filter((e) => variants.includes(e));
   }
 
   setTemperature(n: number): SettingsResult {
@@ -305,6 +428,28 @@ export function maskKey(key: string): string {
   if (!key) return "(not set)";
   if (key.length <= 8) return "•".repeat(key.length);
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
+}
+
+function bareModelId(raw: string): string {
+  return raw.includes("/") ? raw.split("/").slice(1).join("/") : raw;
+}
+
+type ModelCandidateResult = { ok: true; model: ModelConfig } | { ok: false; error: string };
+
+function validateModelCandidate(candidate: Record<string, unknown>): ModelCandidateResult {
+  const effort = candidate["reasoningEffort"];
+  const variants = candidate["reasoningVariants"];
+  if (typeof effort === "string" && Array.isArray(variants) && !variants.includes(effort)) {
+    return {
+      ok: false,
+      error: `Reasoning effort "${effort}" is not one of the model's reasoning variants.`,
+    };
+  }
+  const parsed = ModelConfigSchema.safeParse(candidate);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues.map((i) => i.message).join("; ") };
+  }
+  return { ok: true, model: parsed.data };
 }
 
 function walkToParent(

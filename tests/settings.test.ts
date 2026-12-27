@@ -232,3 +232,160 @@ describe("SettingsController", () => {
     expect(openai?.hasKey).toBe(false);
   });
 });
+
+describe("SettingsController — model entries", () => {
+  it("addModel persists a new entry with display name and normalized variants", () => {
+    const cfg = ConfigSchema.parse({ providers: { anthropic: { apiKey: "k" } } });
+    const settings = new SettingsController(cfg, configPath);
+
+    const result = settings.addModel("anthropic", {
+      id: "  claude-sonnet  ",
+      displayName: " Claude Sonnet ",
+      maxTokens: 4096,
+      contextWindowTokens: 200000,
+      temperature: 0.4,
+      reasoningEffort: "high",
+      reasoningVariants: ["high", "low", "high"],
+    });
+    expect(result).toEqual({ ok: true });
+    const entry = cfg.providers.anthropic.models[0];
+    expect(entry?.id).toBe("claude-sonnet");
+    expect(entry?.displayName).toBe("Claude Sonnet");
+    expect(entry?.maxTokens).toBe(4096);
+    expect(entry?.contextWindowTokens).toBe(200000);
+    expect(entry?.temperature).toBe(0.4);
+    expect(entry?.reasoningEffort).toBe("high");
+    expect(entry?.reasoningVariants).toEqual(["low", "high"]);
+
+    const reloaded = loadConfig(configPath);
+    expect(reloaded.providers.anthropic.models[0]?.displayName).toBe("Claude Sonnet");
+    expect(reloaded.providers.anthropic.models[0]?.reasoningVariants).toEqual(["low", "high"]);
+  });
+
+  it("addModel rejects duplicates, unknown providers, empty ids and invalid fields", () => {
+    const cfg = ConfigSchema.parse({
+      providers: { anthropic: { apiKey: "k", models: [{ id: "claude-sonnet" }] } },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    expect(settings.addModel("anthropic", { id: "claude-sonnet" }).ok).toBe(false);
+    expect(settings.addModel("nope", { id: "m" }).ok).toBe(false);
+    expect(settings.addModel("anthropic", { id: "   " }).ok).toBe(false);
+    expect(
+      settings.addModel("anthropic", {
+        id: "m",
+        reasoningEffort: "high",
+        reasoningVariants: ["low"],
+      }).ok,
+    ).toBe(false);
+    expect(settings.addModel("anthropic", { id: "m2", maxTokens: -1 }).ok).toBe(false);
+    expect(cfg.providers.anthropic.models.map((m) => m.id)).toEqual(["claude-sonnet"]);
+  });
+
+  it("updateModel edits fields, clears omitted overrides and preserves unmanaged ones", () => {
+    const cfg = ConfigSchema.parse({
+      providers: {
+        anthropic: {
+          apiKey: "k",
+          models: [
+            {
+              id: "m",
+              displayName: "Old",
+              maxTokens: 100,
+              maxToolIterations: 42,
+              reasoningEffort: "low",
+              reasoningVariants: ["low", "medium"],
+            },
+          ],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    const result = settings.updateModel("anthropic", "m", {
+      id: "m2",
+      displayName: "",
+      reasoningEffort: null,
+      reasoningVariants: ["high"],
+    });
+    expect(result).toEqual({ ok: true });
+    const entry = cfg.providers.anthropic.models[0];
+    expect(entry?.id).toBe("m2");
+    expect(entry?.maxToolIterations).toBe(42);
+    expect(entry?.displayName).toBeUndefined();
+    expect(entry?.maxTokens).toBeUndefined();
+    expect(entry?.reasoningEffort).toBeNull();
+    expect(entry?.reasoningVariants).toEqual(["high"]);
+  });
+
+  it("updateModel rejects duplicates / missing entries and keeps unmanaged traits valid", () => {
+    const cfg = ConfigSchema.parse({
+      providers: {
+        anthropic: {
+          apiKey: "k",
+          models: [{ id: "a" }, { id: "b", providerRetryMode: "persistent" }],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    expect(settings.updateModel("anthropic", "missing", { id: "x" }).ok).toBe(false);
+    expect(settings.updateModel("anthropic", "a", { id: "b" }).ok).toBe(false);
+    expect(settings.updateModel("anthropic", "b", { id: "b" })).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[1]?.providerRetryMode).toBe("persistent");
+  });
+
+  it("renaming the active model updates agents.defaults.model; other models leave it", () => {
+    const cfg = ConfigSchema.parse({
+      agents: { defaults: { provider: "anthropic", model: "claude-sonnet" } },
+      providers: {
+        anthropic: {
+          apiKey: "k",
+          models: [{ id: "claude-sonnet" }, { id: "claude-haiku" }],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    settings.updateModel("anthropic", "claude-haiku", { id: "claude-haiku-2" });
+    expect(cfg.agents.defaults.model).toBe("claude-sonnet");
+
+    settings.updateModel("anthropic", "claude-sonnet", { id: "claude-sonnet-2" });
+    expect(cfg.agents.defaults.model).toBe("claude-sonnet-2");
+  });
+
+  it("display-name helpers resolve configured names and fall back to null", () => {
+    const cfg = ConfigSchema.parse({
+      agents: { defaults: { provider: "anthropic", model: "claude-sonnet" } },
+      providers: {
+        anthropic: {
+          apiKey: "k",
+          models: [{ id: "claude-sonnet", displayName: "Claude Sonnet" }, { id: "claude-haiku" }],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+
+    expect(settings.providerModelEntries("anthropic").length).toBe(2);
+    expect(settings.modelDisplayName("anthropic", "claude-sonnet")).toBe("Claude Sonnet");
+    expect(settings.modelDisplayName("anthropic", "anthropic/claude-sonnet")).toBe("Claude Sonnet");
+    expect(settings.modelDisplayName("anthropic", "claude-haiku")).toBeNull();
+    expect(settings.modelDisplayName("nope", "claude-sonnet")).toBeNull();
+    expect(settings.activeModelDisplayName()).toBe("Claude Sonnet");
+
+    settings.setActiveModel("anthropic", "claude-haiku");
+    expect(settings.activeModelDisplayName()).toBeNull();
+  });
+
+  it("addModel and updateModel fire onProviderChange", () => {
+    const cfg = ConfigSchema.parse({ providers: { anthropic: { apiKey: "k" } } });
+    let fired = 0;
+    const settings = new SettingsController(cfg, configPath, {
+      onProviderChange: () => fired++,
+    });
+
+    settings.addModel("anthropic", { id: "m" });
+    settings.updateModel("anthropic", "m", { id: "m" });
+    expect(fired).toBe(2);
+  });
+});

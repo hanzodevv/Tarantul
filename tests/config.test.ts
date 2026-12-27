@@ -128,6 +128,28 @@ describe("ModelConfigSchema + provider models", () => {
     expect(cfg.providers.openai.models[0]?.maxTokens).toBe(1000);
     expect(cfg.providers.openai.models[0]?.contextWindowTokens).toBe(20000);
   });
+
+  it("parses displayName, reasoningEffort and reasoningVariants (camel and snake case)", () => {
+    const cfg = ConfigSchema.parse({
+      providers: {
+        anthropic: {
+          apiKey: "k",
+          models: [
+            {
+              id: "claude-sonnet",
+              display_name: "Claude Sonnet",
+              reasoning_effort: "medium",
+              reasoning_variants: ["low", "medium", "high"],
+            },
+          ],
+        },
+      },
+    });
+    const model = cfg.providers.anthropic.models[0];
+    expect(model?.displayName).toBe("Claude Sonnet");
+    expect(model?.reasoningEffort).toBe("medium");
+    expect(model?.reasoningVariants).toEqual(["low", "medium", "high"]);
+  });
 });
 
 describe("findModelConfig", () => {

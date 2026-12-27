@@ -41,6 +41,10 @@ export const ChannelsConfigSchema = withAliases(
 
 export type ChannelsConfig = z.infer<typeof ChannelsConfigSchema>;
 
+export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+export const ReasoningEffortSchema = z.enum(REASONING_EFFORTS);
+
 export const AgentDefaultsSchema = withAliases(
   z.object({
     workspace: z.string().default("~/.tarantul/workspace"),
@@ -53,7 +57,7 @@ export const AgentDefaultsSchema = withAliases(
     maxToolIterations: z.number().int().positive().default(200),
     maxToolResultChars: z.number().int().positive().default(16_000),
     providerRetryMode: z.enum(["standard", "persistent"]).default("standard"),
-    reasoningEffort: z.enum(["low", "medium", "high"]).nullable().default(null),
+    reasoningEffort: ReasoningEffortSchema.nullable().default(null),
     timezone: z.string().default("UTC"),
   }),
 );
@@ -78,6 +82,8 @@ export type AgentsConfig = z.infer<typeof AgentsConfigSchema>;
 export const ModelConfigSchema = withAliases(
   z.object({
     id: z.string(),
+    /** Human-friendly name shown in the UI; API calls always use `id`. */
+    displayName: z.string().optional(),
     maxTokens: z.number().int().positive().optional(),
     contextWindowTokens: z.number().int().positive().optional(),
     contextBlockLimit: z.number().int().positive().nullable().optional(),
@@ -85,7 +91,9 @@ export const ModelConfigSchema = withAliases(
     maxToolIterations: z.number().int().positive().optional(),
     maxToolResultChars: z.number().int().positive().optional(),
     providerRetryMode: z.enum(["standard", "persistent"]).optional(),
-    reasoningEffort: z.enum(["low", "medium", "high"]).nullable().optional(),
+    reasoningEffort: ReasoningEffortSchema.nullable().optional(),
+    /** Reasoning levels this model supports (omitted = all three). */
+    reasoningVariants: z.array(ReasoningEffortSchema).optional(),
   }),
 );
 
@@ -413,7 +421,7 @@ export interface EffectiveModelParams {
   maxToolIterations: number;
   maxToolResultChars: number;
   providerRetryMode: "standard" | "persistent";
-  reasoningEffort: "low" | "medium" | "high" | null;
+  reasoningEffort: ReasoningEffort | null;
 }
 
 /** Bare model id with any leading `provider/` prefix stripped. */
