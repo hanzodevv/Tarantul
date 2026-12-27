@@ -119,10 +119,19 @@ selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue
 ## Commands, keys, palette
 
 `commands.ts` is the single registry (`/new`, `/sessions`, `/delete`, `/model`,
-`/status`, `/usage`, `/settings`, `/stop`, `/help`); autocomplete, `/help`,
-submit and the palette all read from it. Every command is `local` (answered by
-the TUI through `TuiActions`); non-command input goes to `actions.submit`,
-which runs the router for unknown slashes and otherwise starts a chat turn.
+`/effort`, `/status`, `/usage`, `/settings`, `/stop`, `/help`); autocomplete,
+`/help`, submit and the palette all read from it. Every command is `local`
+(answered by the TUI through `TuiActions`); non-command input goes to
+`actions.submit`, which runs the router for unknown slashes and otherwise
+starts a chat turn.
+
+`/effort` sets reasoning effort for the active model: bare `/effort` opens a
+picker with `none` plus the model's allowed levels (`reasoningVariants`, all
+three by default) with the current level marked; `/effort <none|low|medium|high>`
+applies directly. It writes the active model's per-model override when the
+model is configured, otherwise the global `agents.defaults.reasoningEffort`,
+shows `Reasoning effort: <level>` as an alert and refreshes the composer/start/
+status label.
 
 Slash commands are never echoed into the transcript and leave no transcript
 items: local command output (`/help`, `/status`, `/usage`) and command/action
