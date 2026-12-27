@@ -12,9 +12,7 @@ export type TranscriptItem =
   | { id: number; kind: "thinking"; text: string }
   | { id: number; kind: "assistant"; text: string; model: string; time: string }
   | { id: number; kind: "tool"; label: string; name: string; ok: boolean; detail: string }
-  | { id: number; kind: "notice"; text: string; tone: "info" | "error" }
-  /** Command output printed into the transcript (`/help`, `/status`, `/usage`). */
-  | { id: number; kind: "output"; lines: readonly string[] };
+  | { id: number; kind: "notice"; text: string; tone: "info" | "error" };
 
 /** A tool call currently executing (shown live, before it is finalized). */
 export interface RunningTool {
@@ -81,6 +79,8 @@ export type UiEvent =
   | { t: "tool-start"; id: string; label: string; name?: string }
   | { t: "tool-end"; id: string; ok: boolean; detail: string; name?: string }
   | { t: "notice"; text: string; tone: "info" | "error" }
+  /** Transient command/action message shown as a toast, never in the transcript. */
+  | { t: "alert"; text: string; tone: "info" | "error" }
   | { t: "busy"; value: boolean; label?: string }
   | { t: "select"; spec: SelectorSpec; resolve: (index: number | null) => void }
   | { t: "permission"; prompt: PermissionPrompt }

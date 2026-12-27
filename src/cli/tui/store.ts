@@ -80,7 +80,6 @@ export interface TuiState {
 export type TuiAction =
   | { type: "event"; e: UiEvent }
   | { type: "append-user"; text: string }
-  | { type: "append-output"; lines: readonly string[] }
   | { type: "set-model"; model: string }
   | { type: "set-view"; view: TuiView }
   | { type: "set-draft"; text: string }
@@ -195,16 +194,6 @@ export function tuiReduce(state: TuiState, action: TuiAction): TuiState {
           id: state.transcript.nextId,
           kind: "user",
           text: action.text,
-        }),
-      };
-
-    case "append-output":
-      return {
-        ...state,
-        transcript: append(state.transcript, {
-          id: state.transcript.nextId,
-          kind: "output",
-          lines: action.lines,
         }),
       };
 
@@ -382,6 +371,10 @@ export function createTuiStore(init: TuiInit): TuiStore {
     }
     if (event.t === "permission") {
       dispatch({ type: "open-permission", prompt: event.prompt, at: Date.now() });
+      return;
+    }
+    if (event.t === "alert") {
+      dispatch({ type: "push-toast", text: event.text, tone: event.tone });
       return;
     }
     dispatch({ type: "event", e: event });

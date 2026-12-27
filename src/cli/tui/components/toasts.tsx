@@ -18,7 +18,7 @@ export function Toasts({
   onDismiss: (id: number) => void;
 }) {
   if (toasts.length === 0) return null;
-  const maxText = Math.max(12, Math.min(44, width - 10));
+  const maxText = Math.max(12, Math.min(72, width - 10));
   return (
     <box position="absolute" right={2} top={1} flexDirection="column" alignItems="flex-end">
       {toasts.map((toast) => {
@@ -30,14 +30,20 @@ export function Toasts({
             borderStyle="rounded"
             borderColor={failed ? palette.error : palette.border}
             backgroundColor={palette.surface}
+            flexDirection="column"
             paddingLeft={1}
             paddingRight={1}
             marginBottom={1}
             onMouseDown={() => onDismiss(toast.id)}
           >
-            <text fg={failed ? palette.error : palette.onSurface}>
-              {truncateToWidth(toast.text, maxText)}
-            </text>
+            {toast.text.split("\n").map((line, i) => {
+              const shown = truncateToWidth(line, maxText);
+              return (
+                <text key={`${i}:${shown}`} fg={failed ? palette.error : palette.onSurface}>
+                  {shown.length > 0 ? shown : " "}
+                </text>
+              );
+            })}
           </box>
         );
       })}

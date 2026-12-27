@@ -240,16 +240,6 @@ const ItemView = memo(function ItemView({
           {item.text}
         </text>
       );
-    case "output":
-      return (
-        <box flexDirection="column" flexShrink={0}>
-          {item.lines.map((line, i) => (
-            <text key={`${i}:${line}`} fg={palette.muted}>
-              {line.length > 0 ? line : " "}
-            </text>
-          ))}
-        </box>
-      );
   }
 });
 

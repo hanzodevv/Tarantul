@@ -142,6 +142,14 @@ export function App(props: TuiProps): ReactNode {
 
   const { actions, bridge } = props;
 
+  /** Command/action feedback is shown as a toast, never appended to chat. */
+  const alert = useCallback(
+    (text: string, tone: "info" | "error" = "info"): void => {
+      store.dispatch({ type: "push-toast", text, tone });
+    },
+    [store],
+  );
+
   // Agent events → store (deltas are coalesced inside the store).
   useEffect(() => {
     const off = bridge.onEvent((event) => store.pushEvent(event));
@@ -173,15 +181,17 @@ export function App(props: TuiProps): ReactNode {
     if (state.permission) setPermissionIndex(0);
   }, [state.permission]);
 
-  // Info toasts expire; error toasts stay until dismissed.
+  // Info toasts expire; error toasts stay until dismissed. Multi-line command
+  // alerts (help/status/usage) stay longer so they can be read.
   useEffect(() => {
     for (const toast of state.toasts) {
       if (toast.tone !== "info" || toastTimers.current.has(toast.id)) continue;
       const id = toast.id;
+      const ttl = toast.text.includes("\n") ? 12_000 : TOAST_MS;
       const timer = setTimeout(() => {
         toastTimers.current.delete(id);
         store.dispatch({ type: "dismiss-toast", id });
-      }, TOAST_MS);
+      }, ttl);
       toastTimers.current.set(id, timer);
     }
   }, [state.toasts, store]);
@@ -230,10 +240,7 @@ export function App(props: TuiProps): ReactNode {
   const openSessions = useCallback(async (): Promise<void> => {
     const list = actions.listSessions();
     if (list.length === 0) {
-      store.dispatch({
-        type: "event",
-        e: { t: "notice", text: "No saved sessions yet.", tone: "info" },
-      });
+      alert("No saved sessions yet.");
       return;
     }
     const picked = await askModal(store, {
@@ -247,23 +254,17 @@ export function App(props: TuiProps): ReactNode {
     const target = list[picked];
     if (!target) return;
     if (target.current) {
-      store.dispatch({
-        type: "event",
-        e: { t: "notice", text: "Already on this session.", tone: "info" },
-      });
+      alert("Already on this session.");
       return;
     }
     await runLeaveFlow();
     await actions.switchSession(target.key);
-  }, [actions, runLeaveFlow, store]);
+  }, [actions, alert, runLeaveFlow, store]);
 
   const openDelete = useCallback(async (): Promise<void> => {
     const list = actions.listSessions();
     if (list.length === 0) {
-      store.dispatch({
-        type: "event",
-        e: { t: "notice", text: "No saved sessions yet.", tone: "info" },
-      });
+      alert("No saved sessions yet.");
       return;
     }
     const picked = await askModal(store, {
@@ -287,19 +288,12 @@ export function App(props: TuiProps): ReactNode {
     });
     if (confirm !== 0) return;
     await actions.deleteSession(target.key);
-  }, [actions, store]);
+  }, [actions, alert, store]);
 
   const openModelPicker = useCallback(async (): Promise<void> => {
     const providers = actions.listProviders();
     if (providers.length === 0) {
-      store.dispatch({
-        type: "event",
-        e: {
-          t: "notice",
-          text: "No models configured. Add them under providers.<name>.models in your config.json.",
-          tone: "info",
-        },
-      });
+      alert("No models configured. Add them under providers.<name>.models in your config.json.");
       return;
     }
     const providerIndex = await askModal(store, {
@@ -317,10 +311,7 @@ export function App(props: TuiProps): ReactNode {
     if (!provider) return;
     const models = actions.listModels(provider.name);
     if (models.length === 0) {
-      store.dispatch({
-        type: "event",
-        e: { t: "notice", text: `No models under ${provider.label}.`, tone: "info" },
-      });
+      alert(`No models under ${provider.label}.`);
       return;
     }
     setModelPicker({ provider: provider.name, ids: models.map((m) => m.id) });
@@ -344,13 +335,8 @@ export function App(props: TuiProps): ReactNode {
     const result = actions.setModel(provider.name, model.id);
     if (result.ok) {
       store.dispatch({ type: "set-model", model: `${provider.name}/${model.id}` });
-    } else if (result.error) {
-      store.dispatch({
-        type: "event",
-        e: { t: "notice", text: result.error, tone: "error" },
-      });
     }
-  }, [actions, store]);
+  }, [actions, alert, store]);
 
   const openSettingsModelList = useCallback(
     async (providerName: string, providerLabel: string): Promise<void> => {
@@ -399,11 +385,6 @@ export function App(props: TuiProps): ReactNode {
       const result = actions.setModel(providerName, model.id);
       if (result.ok) {
         store.dispatch({ type: "set-model", model: `${providerName}/${model.id}` });
-      } else if (result.error) {
-        store.dispatch({
-          type: "event",
-          e: { t: "notice", text: result.error, tone: "error" },
-        });
       }
     },
     [actions, props.settings.controller, store],
@@ -456,16 +437,13 @@ export function App(props: TuiProps): ReactNode {
 
   const stopTurn = useCallback((): void => {
     if (!actions.stop()) {
-      store.dispatch({
-        type: "event",
-        e: { t: "notice", text: "No active task to stop.", tone: "info" },
-      });
+      alert("No active task to stop.");
     }
-  }, [actions, store]);
+  }, [actions, alert]);
 
   /**
-   * Execute one submitted line: echo it, then either delegate (`submit`) or
-   * answer it in the TUI (help/status/usage, stop, settings, session flows).
+   * Execute one submitted line: slash commands stay out of the transcript and
+   * answer through alerts/modals/views; plain chat lines echo and delegate.
    */
   const executeLine = useCallback(
     (line: string): void => {
@@ -475,21 +453,27 @@ export function App(props: TuiProps): ReactNode {
 
       actions.pushHistory(text);
       store.dispatch({ type: "push-history", line: text });
-      store.dispatch({ type: "append-user", text });
 
-      if (!command || !command.local) {
+      if (!command) {
+        // Unknown slash lines are still command-like (delegated to the router);
+        // plain chat messages keep their user echo in the transcript.
+        if (!text.startsWith("/")) store.dispatch({ type: "append-user", text });
+        void actions.submit(text);
+        return;
+      }
+      if (!command.local) {
         void actions.submit(text);
         return;
       }
       switch (command.id) {
         case "help":
-          store.dispatch({ type: "append-output", lines: helpLines() });
+          alert(helpLines().join("\n"));
           break;
         case "status":
-          store.dispatch({ type: "append-output", lines: statusLines(actions.status()) });
+          alert(statusLines(actions.status()).join("\n"));
           break;
         case "usage":
-          store.dispatch({ type: "append-output", lines: usageLines(actions.usage()) });
+          alert(usageLines(actions.usage()).join("\n"));
           break;
         case "stop":
           stopTurn();
@@ -511,7 +495,7 @@ export function App(props: TuiProps): ReactNode {
           break;
       }
     },
-    [actions, openDelete, openModelPicker, openSessions, startNewSession, stopTurn, store],
+    [actions, alert, openDelete, openModelPicker, openSessions, startNewSession, stopTurn, store],
   );
 
   const clearComposer = useCallback((): void => {

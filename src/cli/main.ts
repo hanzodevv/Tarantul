@@ -730,7 +730,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         bridge.emitEvent({ t: "assistant-end", model: cfg.agents.defaults.model });
       }
       if (result.stopReason === "cancelled") {
-        bridge.emitEvent({ t: "notice", text: "Stopped.", tone: "info" });
+        bridge.emitEvent({ t: "alert", text: "Stopped.", tone: "info" });
       }
 
       const now = new Date().toISOString();
@@ -875,7 +875,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   async function doNewSession(bridge: UiBridge): Promise<void> {
     const current = sessions.getOrCreate(currentSessionId);
     if (current.messages.length === 0) {
-      bridge.emitEvent({ t: "notice", text: "Already a fresh session.", tone: "info" });
+      bridge.emitEvent({ t: "alert", text: "Already a fresh session.", tone: "info" });
       return;
     }
     let id = newCliSessionId();
@@ -883,7 +883,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     currentSessionId = id;
     if (!explicitSession) writeActivePointer(wsPath, id);
     bridge.emitEvent({ t: "clear" });
-    bridge.emitEvent({ t: "notice", text: "New session started.", tone: "info" });
+    bridge.emitEvent({ t: "alert", text: "New session started.", tone: "info" });
   }
 
   async function doSwitchSession(bridge: UiBridge, key: string): Promise<void> {
@@ -894,7 +894,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     const replay = buildReplay(target);
     if (replay.length) bridge.emitEvent({ t: "replay", entries: replay });
     const title = (target.metadata["title"] as string | undefined) ?? untitledLabel(key);
-    bridge.emitEvent({ t: "notice", text: `Resumed: ${title}`, tone: "info" });
+    bridge.emitEvent({ t: "alert", text: `Resumed: ${title}`, tone: "info" });
   }
 
   async function doDeleteSession(bridge: UiBridge, key: string): Promise<void> {
@@ -902,7 +902,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     const wasCurrent = key === currentSessionId;
     sessions.deleteSession(key);
     if (!wasCurrent) {
-      bridge.emitEvent({ t: "notice", text: `Deleted "${label}".`, tone: "info" });
+      bridge.emitEvent({ t: "alert", text: `Deleted "${label}".`, tone: "info" });
       return;
     }
     let id = newCliSessionId();
@@ -911,7 +911,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     if (!explicitSession) writeActivePointer(wsPath, id);
     bridge.emitEvent({ t: "clear" });
     bridge.emitEvent({
-      t: "notice",
+      t: "alert",
       text: `Deleted "${label}". Started a new session.`,
       tone: "info",
     });
@@ -957,7 +957,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
           args: "",
           loop: null,
         });
-        if (resp) bridge.emitEvent({ t: "notice", text: resp.content, tone: "info" });
+        if (resp) bridge.emitEvent({ t: "alert", text: resp.content, tone: "info" });
         return;
       }
       const resp = await router.dispatch({
@@ -969,7 +969,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         loop: null,
       });
       if (resp) {
-        bridge.emitEvent({ t: "notice", text: resp.content, tone: "info" });
+        bridge.emitEvent({ t: "alert", text: resp.content, tone: "info" });
         return;
       }
     }
@@ -1063,10 +1063,10 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       setModel: (provider, modelId) => {
         const res = settings.setActiveModel(provider, modelId);
         if (!res.ok) {
-          bridge.emitEvent({ t: "notice", text: res.error, tone: "error" });
+          bridge.emitEvent({ t: "alert", text: res.error, tone: "error" });
           return { ok: false, error: res.error };
         }
-        bridge.emitEvent({ t: "notice", text: `Model: ${provider}/${modelId}`, tone: "info" });
+        bridge.emitEvent({ t: "alert", text: `Model: ${provider}/${modelId}`, tone: "info" });
         return { ok: true };
       },
     },

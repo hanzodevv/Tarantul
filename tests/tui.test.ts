@@ -350,13 +350,17 @@ describe("store", () => {
     expect(state.follow).toBe(true);
   });
 
-  it("appends user echoes and command output blocks", () => {
+  it("appends user echoes and keeps command alerts as toasts", () => {
     let s = createInitialState({ entries: [], history: [] });
-    s = tuiReduce(s, { type: "append-user", text: "/help" });
-    s = tuiReduce(s, { type: "append-output", lines: ["a", "b"] });
-    expect(s.transcript.items).toHaveLength(2);
-    expect(s.transcript.items[0]).toMatchObject({ kind: "user", text: "/help" });
-    expect(s.transcript.items[1]).toMatchObject({ kind: "output", lines: ["a", "b"] });
+    s = tuiReduce(s, { type: "append-user", text: "hello" });
+    s = tuiReduce(s, {
+      type: "push-toast",
+      text: "/help\n/status\n/usage",
+      tone: "info",
+    });
+    expect(s.transcript.items).toHaveLength(1);
+    expect(s.transcript.items[0]).toMatchObject({ kind: "user", text: "hello" });
+    expect(s.toasts[0]).toMatchObject({ text: "/help\n/status\n/usage", tone: "info" });
   });
 
   it("set-draft resets the autocomplete highlight and history position", () => {
@@ -461,6 +465,20 @@ describe("store", () => {
       "thinking",
       "assistant",
     ]);
+    store.dispose();
+  });
+
+  it("alert events become toasts and never enter the transcript", () => {
+    const store = createTuiStore({ entries: [], history: [] });
+    store.pushEvent({ t: "alert", text: "No saved sessions yet.", tone: "info" });
+    store.pushEvent({ t: "alert", text: "Model: anthropic/claude-sonnet", tone: "info" });
+    const state = store.getState();
+    expect(state.transcript.items).toHaveLength(0);
+    expect(state.toasts.map((t) => t.text)).toEqual([
+      "No saved sessions yet.",
+      "Model: anthropic/claude-sonnet",
+    ]);
+    expect(state.toasts[0]).toMatchObject({ id: 1, tone: "info" });
     store.dispose();
   });
 

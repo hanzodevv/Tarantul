@@ -52,7 +52,7 @@ function finishStop(bridge: UiBridge, pendingTool: { id: string; name: string } 
     });
   }
   bridge.emitEvent({ t: "assistant-end", model: "claude-sonnet" });
-  bridge.emitEvent({ t: "notice", text: "Stopped.", tone: "info" });
+  bridge.emitEvent({ t: "alert", text: "Stopped.", tone: "info" });
   bridge.emitEvent({ t: "busy", value: false });
 }
 
@@ -226,7 +226,7 @@ async function main(): Promise<void> {
           }),
         );
         bridge.emitEvent({
-          t: "notice",
+          t: "alert",
           text: decision === "no" ? "Denied." : "Approved.",
           tone: "info",
         });
@@ -249,7 +249,7 @@ async function main(): Promise<void> {
           }),
         );
         bridge.emitEvent({
-          t: "notice",
+          t: "alert",
           text: decision === "no" ? "Denied." : "Approved.",
           tone: "info",
         });
@@ -257,14 +257,14 @@ async function main(): Promise<void> {
       }
       if (cmd === "/boom") {
         bridge.emitEvent({
-          t: "notice",
+          t: "alert",
           text: "web_fetch timed out. Press r to retry.",
           tone: "error",
         });
         return;
       }
       if (cmd.startsWith("/")) {
-        bridge.emitEvent({ t: "notice", text: `Unknown command: ${cmd}`, tone: "info" });
+        bridge.emitEvent({ t: "alert", text: `Unknown command: ${cmd}`, tone: "info" });
         return;
       }
       stopRequested = false;
@@ -302,7 +302,7 @@ async function main(): Promise<void> {
       await sleep(600);
       bridge.emitEvent({ t: "busy", value: false });
       pendingSummary = false;
-      bridge.emitEvent({ t: "notice", text: "Summary saved to memory.", tone: "info" });
+      bridge.emitEvent({ t: "alert", text: "Summary saved to memory.", tone: "info" });
     },
     skipSummary: async () => {
       pendingSummary = false;
@@ -311,7 +311,7 @@ async function main(): Promise<void> {
       currentKey = `cli:demo-${sessions.length + 1}`;
       pendingSummary = false;
       bridge.emitEvent({ t: "clear" });
-      bridge.emitEvent({ t: "notice", text: "New session started.", tone: "info" });
+      bridge.emitEvent({ t: "alert", text: "New session started.", tone: "info" });
     },
     listSessions: () =>
       sessions.map((s) => ({
@@ -327,7 +327,7 @@ async function main(): Promise<void> {
       pendingSummary = false;
       bridge.emitEvent({ t: "clear" });
       bridge.emitEvent({ t: "replay", entries: [{ role: "user", text: target.title }] });
-      bridge.emitEvent({ t: "notice", text: `Resumed: ${target.title}`, tone: "info" });
+      bridge.emitEvent({ t: "alert", text: `Resumed: ${target.title}`, tone: "info" });
     },
     deleteSession: async (key) => {
       const target = sessions.find((s) => s.key === key);
@@ -337,12 +337,12 @@ async function main(): Promise<void> {
         currentKey = `cli:demo-${sessions.length + 10}`;
         bridge.emitEvent({ t: "clear" });
         bridge.emitEvent({
-          t: "notice",
+          t: "alert",
           text: `Deleted "${target.title}". Started a new session.`,
           tone: "info",
         });
       } else {
-        bridge.emitEvent({ t: "notice", text: `Deleted "${target.title}".`, tone: "info" });
+        bridge.emitEvent({ t: "alert", text: `Deleted "${target.title}".`, tone: "info" });
       }
     },
     listProviders: () =>
@@ -359,12 +359,12 @@ async function main(): Promise<void> {
     setModel: (provider, modelId) => {
       const result = controller.setActiveModel(provider, modelId);
       if (!result.ok) {
-        bridge.emitEvent({ t: "notice", text: result.error, tone: "error" });
+        bridge.emitEvent({ t: "alert", text: result.error, tone: "error" });
         return { ok: false, error: result.error };
       }
       currentProvider = provider;
       currentModel = modelId;
-      bridge.emitEvent({ t: "notice", text: `Model: ${provider}/${modelId}`, tone: "info" });
+      bridge.emitEvent({ t: "alert", text: `Model: ${provider}/${modelId}`, tone: "info" });
       return { ok: true };
     },
   };
