@@ -4,7 +4,7 @@ import type { AgentHookContext, ToolEvent } from "./hook.js";
 import { materializeContent } from "./context.js";
 import type { Tool } from "./tools/base.js";
 import type { ToolRegistry } from "./tools/registry.js";
-import type { LLMProvider, ToolCallRequest } from "../providers/base.js";
+import type { LLMProvider, LLMResponse, ToolCallRequest } from "../providers/base.js";
 import { toolCallToOpenAI, hasToolCalls } from "../providers/base.js";
 import { logger } from "../utils/logger.js";
 import {
@@ -154,13 +154,7 @@ export class AgentRunner {
           await hook.onStreamEnd(ctx, { resuming: false });
         }
         if (!isBlankText(partial)) {
-          buf.append(
-            buildAssistantMessage(partial, {
-              ...(response.reasoningContent != null
-                ? { reasoningContent: response.reasoningContent }
-                : {}),
-            }),
-          );
+          buf.append(buildAssistantMessage(partial, assistantExtras(response)));
           finalContent = partial;
         }
         ctx.finalContent = finalContent;
@@ -179,10 +173,7 @@ export class AgentRunner {
 
         const assistantMsg = buildAssistantMessage(response.content ?? null, {
           toolCalls: response.toolCalls.map(toolCallToOpenAI),
-          ...(response.reasoningContent != null
-            ? { reasoningContent: response.reasoningContent }
-            : {}),
-          ...(response.thinkingBlocks != null ? { thinkingBlocks: response.thinkingBlocks } : {}),
+          ...assistantExtras(response),
         });
         buf.append(assistantMsg);
         toolsUsed.push(...response.toolCalls.map((tc) => tc.name));
@@ -299,14 +290,7 @@ export class AgentRunner {
         break;
       }
 
-      buf.append(
-        buildAssistantMessage(clean, {
-          ...(response.reasoningContent != null
-            ? { reasoningContent: response.reasoningContent }
-            : {}),
-          ...(response.thinkingBlocks != null ? { thinkingBlocks: response.thinkingBlocks } : {}),
-        }),
-      );
+      buf.append(buildAssistantMessage(clean, assistantExtras(response)));
 
       await this._emitCheckpoint(spec, {
         phase: "final_response",
@@ -615,6 +599,25 @@ function materializeView(msgs: Record<string, unknown>[]): Record<string, unknow
     }
   }
   return msgs;
+}
+
+/** Assistant-message extras that must round-trip for reasoning providers. */
+function assistantExtras(response: LLMResponse): {
+  reasoningContent?: string;
+  reasoningDetails?: Record<string, unknown>[];
+  thinkingBlocks?: Record<string, unknown>[];
+  providerFields?: Record<string, unknown>;
+} {
+  return {
+    ...(response.reasoningContent != null ? { reasoningContent: response.reasoningContent } : {}),
+    ...(response.reasoningDetails && response.reasoningDetails.length > 0
+      ? { reasoningDetails: response.reasoningDetails }
+      : {}),
+    ...(response.thinkingBlocks != null ? { thinkingBlocks: response.thinkingBlocks } : {}),
+    ...(response.providerFields && Object.keys(response.providerFields).length > 0
+      ? { providerFields: response.providerFields }
+      : {}),
+  };
 }
 
 function partitionToolBatches(

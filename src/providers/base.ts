@@ -36,7 +36,11 @@ export interface LLMResponse {
   finishReason: string;
   usage: Record<string, number>;
   reasoningContent?: string | null;
+  /** OpenRouter structured reasoning blocks to replay with the assistant message. */
+  reasoningDetails?: Record<string, unknown>[] | null;
   thinkingBlocks?: Record<string, unknown>[] | null;
+  /** Provider-specific top-level assistant fields to round-trip (`thought_signature`, `extra_content`). */
+  providerFields?: Record<string, unknown> | null;
 }
 
 export function hasToolCalls(r: LLMResponse): boolean {
@@ -85,17 +89,37 @@ export interface ChatStreamOptions extends ChatOptions {
   onReasoningDelta?: ReasoningDeltaCallback | null;
 }
 
-/** Plain reasoning text from either `reasoningContent` or Anthropic thinking blocks. */
+/** Plain reasoning text from OpenRouter `reasoning_details` entries. */
+export function reasoningDetailsText(details: readonly Record<string, unknown>[]): string | null {
+  const parts: string[] = [];
+  for (const detail of details) {
+    const text = detail["text"];
+    if (typeof text === "string" && text.length > 0) {
+      parts.push(text);
+      continue;
+    }
+    const summary = detail["summary"];
+    if (typeof summary === "string" && summary.length > 0) parts.push(summary);
+  }
+  return parts.length > 0 ? parts.join("\n\n") : null;
+}
+
+/** Plain reasoning text from `reasoningContent`, Anthropic thinking blocks or OpenRouter details. */
 export function responseReasoningText(response: LLMResponse): string | null {
   if (response.reasoningContent) return response.reasoningContent;
   const blocks = response.thinkingBlocks;
-  if (!blocks || blocks.length === 0) return null;
-  const parts: string[] = [];
-  for (const block of blocks) {
-    const thinking = block["thinking"];
-    if (typeof thinking === "string" && thinking.length > 0) parts.push(thinking);
+  if (blocks && blocks.length > 0) {
+    const parts: string[] = [];
+    for (const block of blocks) {
+      const thinking = block["thinking"];
+      if (typeof thinking === "string" && thinking.length > 0) parts.push(thinking);
+    }
+    if (parts.length > 0) return parts.join("\n\n");
   }
-  return parts.length > 0 ? parts.join("\n\n") : null;
+  if (response.reasoningDetails && response.reasoningDetails.length > 0) {
+    return reasoningDetailsText(response.reasoningDetails);
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -156,6 +180,11 @@ const ALLOWED_MSG_KEYS = new Set([
   "name",
   "reasoning_content",
   "reasoning",
+  "reasoning_details",
+  "thinking_blocks",
+  "extra_content",
+  "thought_signature",
+  "provider_specific_fields",
 ]);
 
 export function sanitizeEmptyContent(

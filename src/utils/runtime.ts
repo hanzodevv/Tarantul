@@ -90,7 +90,9 @@ export function buildAssistantMessage(
   opts?: {
     toolCalls?: Record<string, unknown>[];
     reasoningContent?: string | null;
+    reasoningDetails?: Record<string, unknown>[] | null;
     thinkingBlocks?: Record<string, unknown>[] | null;
+    providerFields?: Record<string, unknown> | null;
   },
 ): Record<string, unknown> {
   const msg: Record<string, unknown> = {
@@ -99,6 +101,12 @@ export function buildAssistantMessage(
   };
   if (opts?.toolCalls?.length) msg["tool_calls"] = opts.toolCalls;
   if (opts?.reasoningContent) msg["reasoning_content"] = opts.reasoningContent;
+  if (opts?.reasoningDetails?.length) msg["reasoning_details"] = opts.reasoningDetails;
   if (opts?.thinkingBlocks?.length) msg["thinking_blocks"] = opts.thinkingBlocks;
+  if (opts?.providerFields) {
+    for (const [key, value] of Object.entries(opts.providerFields)) {
+      if (value !== undefined && value !== null) msg[key] = value;
+    }
+  }
   return msg;
 }

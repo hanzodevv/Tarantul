@@ -5,13 +5,94 @@ import { LLMProvider, sanitizeEmptyContent, sanitizeRequestMessages } from "./ba
 import type { ProviderSpec } from "./registry.js";
 
 const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-const ALLOWED_MSG_KEYS = new Set(["role", "content", "tool_calls", "tool_call_id", "name"]);
+const BASE_MSG_KEYS = ["role", "content", "tool_calls", "tool_call_id", "name"] as const;
+const REASONING_MSG_KEYS = [
+  "reasoning",
+  "reasoning_content",
+  "reasoning_details",
+  "extra_content",
+  "provider_specific_fields",
+  "thought_signature",
+] as const;
+const REASONING_DETAIL_STRING_FIELDS = ["text", "summary", "data"] as const;
+const MESSAGE_PROVIDER_EXTRA_KEYS = ["thought_signature", "extra_content"] as const;
 
-const DEFAULT_OPENROUTER_HEADERS: Record<string, string> = {
-  "HTTP-Referer": "https://github.com/hanzodevv/tarantul",
+export const DEFAULT_OPENROUTER_HEADERS: Record<string, string> = {
+  "HTTP-Referer": "https://tarantull.uz",
   "X-OpenRouter-Title": "Tarantul",
-  "X-OpenRouter-Categories": "cli-agent,personal-agent,coding-agent",
+  "X-OpenRouter-Categories": "cli-agent,personal-agent",
 };
+
+/**
+ * Message keys are kept provider-aware: gateways and reasoning models need
+ * their reasoning metadata replayed, while strict OpenAI-style APIs reject it.
+ */
+function allowedMessageKeys(spec: ProviderSpec | null, apiBase: string | null): Set<string> {
+  const keys = new Set<string>(BASE_MSG_KEYS);
+  const name = spec?.name ?? "";
+  const base = (apiBase ?? "").toLowerCase();
+  const supportsReasoningReplay =
+    Boolean(spec?.isGateway) ||
+    name === "openrouter" ||
+    name === "deepseek" ||
+    name === "minimax" ||
+    name === "gemini" ||
+    base.includes("openrouter") ||
+    base.includes("deepseek") ||
+    base.includes("minimax") ||
+    base.includes("generativelanguage.googleapis.com");
+  if (supportsReasoningReplay) {
+    for (const key of REASONING_MSG_KEYS) keys.add(key);
+  }
+  return keys;
+}
+
+function mergeReasoningDetail(
+  details: Map<string, Record<string, unknown>>,
+  raw: unknown,
+  fallbackIndex: number,
+): void {
+  if (typeof raw !== "object" || raw === null) return;
+  const item = raw as Record<string, unknown>;
+  const type = typeof item["type"] === "string" ? item["type"] : "reasoning";
+  const id = typeof item["id"] === "string" && item["id"].length > 0 ? item["id"] : null;
+  const index = typeof item["index"] === "number" ? item["index"] : fallbackIndex;
+  const key = id ?? `${type}:${index}`;
+  const existing = details.get(key);
+  if (!existing) {
+    details.set(key, { ...item });
+    return;
+  }
+  for (const field of REASONING_DETAIL_STRING_FIELDS) {
+    const fragment = item[field];
+    if (typeof fragment === "string" && fragment.length > 0) {
+      const previous = typeof existing[field] === "string" ? existing[field] : "";
+      existing[field] = previous + fragment;
+    }
+  }
+  if (item["signature"] !== undefined && item["signature"] !== null) {
+    existing["signature"] = item["signature"];
+  }
+  if (item["format"] !== undefined && existing["format"] === undefined) {
+    existing["format"] = item["format"];
+  }
+}
+
+function reasoningDetailTextFragment(item: Record<string, unknown>): string {
+  if (typeof item["text"] === "string") return item["text"];
+  if (typeof item["summary"] === "string") return item["summary"];
+  return "";
+}
+
+function collectProviderFields(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+): void {
+  for (const key of MESSAGE_PROVIDER_EXTRA_KEYS) {
+    const value = source[key];
+    if (value !== undefined && value !== null) target[key] = value;
+  }
+}
 
 function shortToolId(): string {
   const bytes = randomBytes(9);
@@ -204,6 +285,16 @@ function parseResponse(response: unknown): LLMResponse {
   if (!reasoningContent && typeof msg0["reasoning"] === "string") {
     reasoningContent = msg0["reasoning"];
   }
+  const reasoningDetails = Array.isArray(msg0["reasoning_details"])
+    ? msg0["reasoning_details"]
+        .filter(
+          (item): item is Record<string, unknown> =>
+            typeof item === "object" && item !== null && !Array.isArray(item),
+        )
+        .map((item) => ({ ...item }))
+    : null;
+  const providerFields: Record<string, unknown> = {};
+  collectProviderFields(providerFields, msg0);
 
   const rawToolCalls: Record<string, unknown>[] = [];
   for (const ch of choices) {
@@ -216,8 +307,10 @@ function parseResponse(response: unknown): LLMResponse {
       }
     }
     if (!content) content = extractTextContent(m["content"]);
-    if (!reasoningContent)
-      reasoningContent = (m["reasoning_content"] as string | undefined) ?? null;
+    if (!reasoningContent) {
+      const rc = m["reasoning_content"] ?? m["reasoning"];
+      if (typeof rc === "string") reasoningContent = rc;
+    }
   }
 
   return {
@@ -226,6 +319,8 @@ function parseResponse(response: unknown): LLMResponse {
     finishReason,
     usage: extractUsage(response),
     reasoningContent,
+    ...(reasoningDetails && reasoningDetails.length > 0 ? { reasoningDetails } : {}),
+    ...(Object.keys(providerFields).length > 0 ? { providerFields } : {}),
   };
 }
 
@@ -293,7 +388,10 @@ export class OpenAICompatProvider extends LLMProvider {
   }
 
   private sanitizeMessages(messages: Record<string, unknown>[]): Record<string, unknown>[] {
-    const sanitized = sanitizeRequestMessages(messages, ALLOWED_MSG_KEYS);
+    const sanitized = sanitizeRequestMessages(
+      messages,
+      allowedMessageKeys(this.spec, this.apiBase),
+    );
     const idMap = new Map<string, string>();
 
     const mapId = (value: unknown): unknown => {
@@ -416,6 +514,8 @@ export class OpenAICompatProvider extends LLMProvider {
     let finishReason = "stop";
     let usage: Record<string, number> = {};
     let reasoningContent = "";
+    const reasoningDetails = new Map<string, Record<string, unknown>>();
+    const providerFields: Record<string, unknown> = {};
     try {
       const kwargs = this.buildKwargs(opts);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -434,10 +534,26 @@ export class OpenAICompatProvider extends LLMProvider {
             content += deltaContent;
             if (opts.onContentDelta) await opts.onContentDelta(deltaContent);
           }
+          let reasoningDeltaText = "";
           const reasoning = delta["reasoning_content"] ?? delta["reasoning"];
           if (typeof reasoning === "string" && reasoning) {
             reasoningContent += reasoning;
-            if (opts.onReasoningDelta) await opts.onReasoningDelta(reasoning);
+            reasoningDeltaText += reasoning;
+          }
+          const detailsDelta = delta["reasoning_details"];
+          if (Array.isArray(detailsDelta)) {
+            for (let i = 0; i < detailsDelta.length; i++) {
+              const item = detailsDelta[i];
+              mergeReasoningDetail(reasoningDetails, item, i);
+              if (!reasoningDeltaText && typeof item === "object" && item !== null) {
+                const fragment = reasoningDetailTextFragment(item as Record<string, unknown>);
+                if (fragment) reasoningDeltaText += fragment;
+              }
+            }
+          }
+          collectProviderFields(providerFields, delta);
+          if (reasoningDeltaText && opts.onReasoningDelta) {
+            await opts.onReasoningDelta(reasoningDeltaText);
           }
 
           const deltaTcs = delta["tool_calls"] as Record<string, unknown>[] | undefined;
@@ -493,6 +609,8 @@ export class OpenAICompatProvider extends LLMProvider {
           finishReason: "cancelled",
           usage,
           reasoningContent: reasoningContent || null,
+          reasoningDetails: reasoningDetails.size > 0 ? [...reasoningDetails.values()] : null,
+          providerFields: Object.keys(providerFields).length > 0 ? providerFields : null,
         };
       }
 
@@ -525,6 +643,8 @@ export class OpenAICompatProvider extends LLMProvider {
         finishReason,
         usage,
         reasoningContent: reasoningContent || null,
+        reasoningDetails: reasoningDetails.size > 0 ? [...reasoningDetails.values()] : null,
+        providerFields: Object.keys(providerFields).length > 0 ? providerFields : null,
       };
     } catch (err) {
       if (opts.signal?.aborted) {
@@ -534,6 +654,8 @@ export class OpenAICompatProvider extends LLMProvider {
           finishReason: "cancelled",
           usage,
           reasoningContent: reasoningContent || null,
+          reasoningDetails: reasoningDetails.size > 0 ? [...reasoningDetails.values()] : null,
+          providerFields: Object.keys(providerFields).length > 0 ? providerFields : null,
         };
       }
       return {

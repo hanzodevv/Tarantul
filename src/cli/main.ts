@@ -40,6 +40,7 @@ import {
 } from "../config/schema.js";
 import { SettingsController } from "../config/settings.js";
 import { CronService } from "../cron/service.js";
+import { reasoningDetailsText } from "../providers/base.js";
 import { createProvider } from "../providers/factory.js";
 import { type Session, SessionManager } from "../session/manager.js";
 import { BUILTIN_SKILLS_DIR, SkillsLoader } from "../skills/index.js";
@@ -757,6 +758,16 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   function reasoningFromMessage(m: Record<string, unknown>): string | null {
     const rc = m["reasoning_content"];
     if (typeof rc === "string" && rc.trim().length > 0) return rc;
+    const details = m["reasoning_details"];
+    if (Array.isArray(details)) {
+      const text = reasoningDetailsText(
+        details.filter(
+          (item): item is Record<string, unknown> =>
+            typeof item === "object" && item !== null && !Array.isArray(item),
+        ),
+      );
+      if (text) return text;
+    }
     const blocks = m["thinking_blocks"];
     if (!Array.isArray(blocks)) return null;
     const parts: string[] = [];
