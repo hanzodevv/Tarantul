@@ -1,165 +1,205 @@
-# Tarantul CLI — Fullscreen TUI Architecture
+# Tarantul CLI — Fullscreen TUI (OpenTUI)
 
-The interactive CLI (`tarantul agent`) renders through an Ink-based fullscreen
-TUI mounted inside the terminal's alternate screen buffer. As of the most
-recent refactor it ships with a split-state model, manual windowing, native
-cursor control, mouse support, and a rendered scrollbar.
+`tarantul agent` in a terminal opens a fullscreen app on the alternate screen
+buffer: start screen, chat, sessions, model picker, command palette, settings
+and onboarding all live in one window. The agent core, providers, memory and
+tools are untouched — the UI only talks to them through the contract below.
 
-This document explains the architecture so future changes don't accidentally
-regress performance or break the agent ↔ UI contract.
+This document explains the architecture so future changes don't regress the
+layout, performance or the agent ↔ UI boundary.
 
-## High-level layout
+## Modes
+
+| Invocation | What runs |
+| --- | --- |
+| `tarantul agent` (TTY) | Fullscreen TUI (`src/cli/tui/run.tsx#mountTui`) |
+| `tarantul agent` first run (no config) | Same mount opens on the `onboard` view |
+| `tarantul agent -m "…"` | One-shot: `runTurn` + `printResponse` (no TUI) |
+| `echo … \| tarantul agent` | Piped stdin: one turn + `printResponse` (no TUI) |
+| `tarantul agent` with stdout redirected | Plain line-based REPL fallback |
+| `tarantul onboard` (TTY) | Standalone onboarding screen (`runOnboardingTui`) |
+
+## Layout
 
 ```
-┌─ TitleBar ──────────────────────────────────────────────────────────────┐
-│  ● ● ●   Tarantul                        gpt-4o      v0.0.1            │
-├──────────────────────────────────────────────────────────┬──────────────┤
-│  WindowedList (memo'd transcript items)                  │  ScrollThumb │
-│    ▲                                                    │      █       │
-│    │ pageUp / mouse wheel_up                            │      █       │
-│                                                          │      █       │
-│    ▼ pageDown / mouse wheel_down                        │              │
-├──────────────────────────────────────────────────────────────────────────┤
-│  LiveRegion  (assistant streaming, running tools, spinner)                │
-├──────────────────────────────────────────────────────────────────────────┤
-│  Bottom zone  —  SelectPrompt | SuggestionList + InputBar                │
-├──────────────────────────────────────────────────────────────────────────┤
-│  TipBar   "● Tip …"                                                      │
-├──────────────────────────────────────────────────────────────────────────┤
-│  StatusBar   ws:branch                          v0.0.1                   │
-└──────────────────────────────────────────────────────────────────────────┘
+┌ header:  ◆ tarantul <view>            workspace | ⠿ Ns · ctrl+c to cancel ┐
+├───────────────────────────────────────────────────────────────────────────┤
+│ body:  transcript (or start screen)                                        │
+│        ── settings view / onboarding view replace the transcript ──        │
+├───────────────────────────────────────────────────────────────────────────┤
+│       [↓ new messages]   [inline permission card]                          │
+│       overlay: modal (bottom-anchored) | command palette | autocomplete    │
+├───────────────────────────────────────────────────────────────────────────┤
+│ composer (chat only):  ╭────────────────────────────────────────────────╮  │
+│                        │ ❯ draft                              claude-x  │  │
+│                        ╰────────────────────────────────────────────────╯  │
+├───────────────────────────────────────────────────────────────────────────┤
+│ status bar:  key hints for the current context (↑↓ select · enter …)      │
+└───────────────────────────────────────────────────────────────────────────┘
+  toasts float top-right (absolute), up to three
 ```
+
+`<view>` is `chat`, `settings`, `settings / <section>`, `model` or `onboard`.
+The header's right side shows the workspace while idle and the spinner +
+elapsed seconds + `ctrl+c to cancel` while a turn runs.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
-| `src/cli/ink/state.ts` | Split-state slice types + pure helpers + UiEvent → slice applier. |
-| `src/cli/ink/App.tsx` | The single top-level React component. Hosts the reducers, hooks, and layout. |
-| `src/cli/ink/components.tsx` | Memoized presentational components (`Banner`, `Item`, `LiveRegion`, `InputBar`, `SelectPrompt`, `SuggestionList`). |
-| `src/cli/ink/WindowedList.tsx` | Manual windowing list with the same ref API as `ink-scroll-view`. |
-| `src/cli/ink/ScrollThumb.tsx` | Single-column scrollbar drawn next to the windowed viewport. |
-| `src/cli/ink/TitleBar.tsx` | Pinned top bar (traffic lights + app name + model). |
-| `src/cli/ink/CommandPalette.tsx` | Slash-command modal — opened by `Ctrl+/` or `/help`. |
-| `src/cli/ink/useTerminalCursor.ts` | ANSI-based native cursor control for the input box. |
-| `src/cli/ink/useMouse.ts` | SGR-encoded mouse input parser + DEC enable/disable. |
-| `src/cli/ink/types.ts` | `UiBridge` + `UiEvent` (the agent ↔ UI contract — DO NOT BREAK). |
-| `src/cli/ink/InkHook.ts` | `AgentHook` subclass that turns `AgentHookContext` into `UiEvent`s. |
-| `src/cli/ink/run.tsx` | `mountApp()` — wraps `App` in `fullscreen-ink`. |
-| `src/cli/ink/theme.ts` | Color tokens, layout zones, row-height constants. |
-| `src/cli/main.ts` | `cmdAgent` — owns `UiBridge`, mounts/unmounts the app, routes slash commands. |
+| `src/cli/main.ts` | `cmdAgent`: builds the runtime, owns sessions/turns, wires `TuiActions`, single `mountTui` call. |
+| `src/cli/tui/run.tsx` | `mountTui()` / `isTuiAvailable()` — mounts the app via `screen.ts`. |
+| `src/cli/tui/screen.ts` | `mountScreen()`: alternate screen, logging silenced, clean destroy (`renderer.closed`). |
+| `src/cli/tui/types.ts` | `UiBridge`, `UiEvent`, `TranscriptItem`, `SelectorSpec`, `PermissionPrompt` — the agent ↔ UI contract. |
+| `src/cli/tui/TuiHook.ts` | `AgentHook` → `UiEvent`s (stream deltas, tool start/end with names, busy labels); `didStream`. |
+| `src/cli/tui/state.ts` | Slices (`TranscriptSlice`, `LiveSlice`, `UiSlice`) + `applyUiEvent` reducer + input helpers. |
+| `src/cli/tui/store.ts` | `TuiState` (draft, history, modal queue, permission, message queue, palette, view, toasts), reducers, 33 ms delta coalescing, `askModal` / `answerModal` / `answerPermission`, `useTuiSelector`. |
+| `src/cli/tui/actions.ts` | `TuiActions`: the imperative surface `main.ts` hands to the TUI. |
+| `src/cli/tui/App.tsx` | Frame, views, keymap, overlays, composer wiring, queue drain, model picker flow, leave flow. |
+| `src/cli/tui/commands.ts` | Single command registry (help, autocomplete, palette, submit). |
+| `src/cli/tui/palette.ts` | Palette items + fuzzy filter. |
+| `src/cli/tui/keymap.ts` | Context hint rows, `fitHints`, timings. |
+| `src/cli/tui/theme.ts` | Design tokens (hex sampled from the mockups) + 256/16/`NO_COLOR` resolution. |
+| `src/cli/tui/glyphs.ts` | Unicode glyphs + ASCII fallback (`TARANTUL_ASCII`, `TERM=dumb`). |
+| `src/cli/tui/markdown.ts` | Markdown → blocks/spans (headings, lists, quotes, fences, inline). |
+| `src/cli/tui/diff.ts` | Line diff for the permission card (`write_file` / `edit_file`). |
+| `src/cli/tui/settings/registry.ts` | Declarative settings sections/fields over `SettingsController`. |
+| `src/cli/tui/views/settings.tsx` | Settings view: browse, inline edits, choice modals, validation errors. |
+| `src/cli/tui/onboarding.ts` | Curated providers + lookups for the wizard. |
+| `src/cli/tui/views/onboard.tsx` | Onboarding view, standalone `OnboardingScreen`, `runOnboardingTui`. |
+| `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
+| `src/cli/tui/fixture.tsx` | Scripted demo with no provider/network (`bun run tui:fixture`). |
+| `src/cli/render.ts` | Non-TUI output: `printResponse` / `printProgress` / drag-and-drop markdown ANSI (used by `-m` and pipes). |
 
-## Split-state model
+## Data flow
 
-The reducer is split into three independent slices:
+```
+agent runner ──AgentHook──▶ TuiHook ──UiEvent──▶ UiBridge ──▶ store.pushEvent
+                                                                │  (33 ms delta coalescing,
+                                                                │   flush before other events)
+                                                                ▼
+                                                             tuiReduce ──▶ views (App, Async external store)
 
-- `TranscriptSlice` — finalized items. Mutated by `assistant-end`, `tool-end`,
-  `notice`, `replay`, `clear`, and the `submit-user` action. Each finalized
-  item carries a monotonic numeric id used as a React key.
-- `LiveSlice` — streaming assistant text, running tools, busy flag/label.
-  Mutated by `assistant-delta`, `tool-start`, `tool-end`, `busy`, `notice`
-  (clears are funneled through `applyUiEvent`).
-- `UiSlice` — input box, cursor position, history index, autocomplete index,
-  dismissal memory. Mutated by `useInput` handlers; never touches the other
-  two slices.
+user key / mouse ─▶ App keymap + command registry ─▶ TuiActions ─▶ main.ts (turns, sessions, settings)
+permission         ─▶ { t: "permission", prompt }  ─▶ store.permission ─▶ PermissionCard ─▶ answer("yes"|"always"|"no")
+selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue) ─▶ Modal ─▶ answerModal(index|null)
+```
 
-Because the slices live in separate reducers, typing into the input box does
-not re-render the transcript, and an incoming assistant delta does not
-invalidate the input cursor.
+- `UiEvent`s are additive: `assistant-delta/end`, `tool-start/end` (with raw
+  `name`), `notice`, `busy`, `replay`, `clear`, plus `permission`.
+- `main.ts` owns turns (`runTurnTui`), persistence, memory consolidation,
+  session switching/deletion and provider rebuilds (`SettingsController`
+  hooks); the TUI owns every screen and prompt.
+- The leaving flow (summarize-on-leave) is TUI-driven: `hasPendingSummary()` →
+  summarize modal → `summarizeSession()` / `skipSummary()` → `newSession()` /
+  `switchSession(key)` / exit.
+- On teardown `store.dispose()` answers a pending permission with `no` and a
+  pending modal with `null` so a tool call or selector can never hang.
 
-## Virtualization
+## State
 
-`WindowedList` measures each item via ink's `measureElement` and only renders
-items whose position is within `[firstVisible - overscan, lastVisible +
-overscan]`. Off-screen items become empty `<Box height={N} />` spacers, so the
-scroll math stays correct.
+- `TranscriptSlice` (finalized items, `nextId`, `generation`) and `LiveSlice`
+  (streaming text, running tools, `busy`, `busyLabel`) live in `state.ts` and
+  are updated by `applyUiEvent`.
+- `TuiState` in `store.ts` adds the composer draft, history cursor, modal +
+  modal queue, inline permission (+ timestamp for the Enter guard), queued
+  messages, palette, toasts, `view` and scroll `follow`.
+- Subscriptions use `useTuiSelector` so typing does not re-render the
+  transcript in large sessions; `Transcript` is memoized and subscribes only to
+  its own slices.
 
-The ref API mimics `ink-scroll-view`'s `ScrollViewRef`:
+## Commands, keys, palette
 
-- `scrollBy(delta)`
-- `scrollTo(offset)`
-- `scrollToTop()` / `scrollToBottom()`
-- `getScrollOffset()` / `getContentHeight()` / `getViewportHeight()`
-- `getBottomOffset()` — what auto-scroll jumps to.
-- `remeasure()` — call on terminal resize.
+`commands.ts` is the single registry (`/new`, `/sessions`, `/delete`, `/model`,
+`/status`, `/usage`, `/settings`, `/stop`, `/help`); autocomplete, `/help`,
+submit and the palette all read from it. Every command is `local` (answered by
+the TUI through `TuiActions`); non-command input goes to `actions.submit`,
+which runs the router for unknown slashes and otherwise starts a chat turn.
 
-Long sessions (500+ items) stay snappy because only ~10 items are mounted at
-any time, regardless of transcript length.
-
-## Auto-scroll override (`#8-modul`)
-
-`App` keeps a `followBottom` flag. It starts `true` and is set to `false` the
-first time the user presses `PageUp` or scrolls the mouse wheel up. Once
-`false`, the auto-scroll `useEffect` short-circuits and the user stays where
-they are even while the model streams new tokens.
-
-Pressing `PageDown` while near the bottom re-engages auto-scroll. `Ctrl+End`
-is reserved for an explicit "follow again" gesture (UI hook only — see the
-follow-up roadmap).
-
-## Markdown caching
-
-Finalized assistant items pass through `cachedMarkdown(id, text)` which
-memoizes the parsed ANSI output keyed by `${id}:${hash(text)}`. The cache is
-bounded to 2,048 entries so a long session does not leak memory; on overflow
-it is wiped clean (cheap because markdown is amortized by item count).
-
-## Native terminal cursor (`useTerminalCursor`)
-
-`useTerminalCursor` paints the OS cursor at the exact cell where the painted
-glyph in the input box sits, eliminating the dual-cursor glitch of the old
-inverse-text approach. It emits the standard DEC sequences:
-
-- `\x1b[?25l` — hide OS cursor on mount.
-- `\x1b[?12l` — disable OS blink (we paint our own).
-- `\x1b[{row};{col}H` — CUP to position.
-- `\x1b]12;#<hex>\x07` — OSC 12 to color (iTerm2, kitty, wezterm).
-
-If `disabled` is `true` the hook is a no-op so the spinner / busy state can
-co-exist with the OS cursor.
-
-## Mouse support (`useMouse`)
-
-`useMouse` enables DEC modes 1000/1002/1006 (button press/release + motion
-while held + SGR encoding) on mount and parses the events into a typed
-callback. Wheel events use button codes 64/65.
-
-The hook is opt-out via `TARANTUL_NO_MOUSE=1` (or by passing `enabled: false`)
-to avoid breaking focus on terminals that don't fully implement the mouse
-protocols.
-
-## Slash-command palette
-
-`CommandPalette` replaces the autocomplete-only dropdown. Open with
-`Ctrl+/` from the idle state. It includes a live filter, full keyboard
-navigation, and a `reducePalette` pure helper for the parent reducer.
-
-## Public contract — what MUST NOT break
-
-| Symbol | Why |
+| Key | Action |
 | --- | --- |
-| `UiBridge` / `UiEvent` (types.ts) | Used by `InkHook`, which is the only path the agent loop uses to reach the UI. |
-| `AppProps` (App.tsx) | Public surface used by `mountApp` callers in `main.ts`. New props must be optional with sensible defaults. |
-| `InkHook` (InkHook.ts) | Imported by `main.ts` directly — its `didStream` flag is read by `runTurnInk`. |
+| `Enter` | submit; in autocomplete: run highlighted command; in modal: choose |
+| `Ctrl+J` / paste | newline (paste arrives as one chunk) |
+| `Tab` | complete slash command / autocomplete |
+| `Ctrl+P` | command palette (fuzzy, hotkeys on the right) |
+| `Ctrl+N` / `Ctrl+O` | new session / switch session |
+| `Ctrl+,` | settings view |
+| `Ctrl+X` | drop the last queued message |
+| `Esc` | close top layer (modal → popup → toast), then stop the response |
+| `Ctrl+C` | stop the turn; twice within 1.5 s quits; in a modal resolves+quits |
+| `PgUp` / `PgDn` / `End` | scroll transcript / follow again |
+| `↑` / `↓` | history when the cursor is on the first/last draft line |
 
-## Performance notes
+Busy turns: messages wait in a queue (`queued: N` next to the model name) and
+drain when the turn ends. Settings sections: `↑↓`/`j`/`k`, `Enter`, `Esc`;
+inline secret fields mask input (`•`), paste is accepted.
 
-- Streaming re-render storm is bounded by the 50 ms auto-scroll throttle +
-  `React.memo` on every Item.
-- Markdown parse is cached (O(1) on re-render).
-- WindowedList keeps the React subtree flat regardless of transcript length.
-- Mouse mode adds a single `process.stdin.on('data')` listener; off-screen
-  items do not subscribe.
+## Settings
+
+`settings/registry.ts` describes sections (`root`, `tools`, `generation`,
+`providers`, `api`, `agent`, `skills`, `usage`, `advanced`) as rows with a
+`display` and an optional edit: `toggle`, `text` (optionally `masked`),
+`number` (optionally `nullable`), `choice`, `action`, `back`, or `opens` a
+child section. The view applies edits through `SettingsController` so every
+change is schema-validated and persisted; a rejected value keeps the row in
+edit mode, turns the panel border to `error` and shows the reason under the
+field. The root Model row opens the provider → model picker (`Model:
+provider/id` preview under the modal).
+
+## Permission prompt
+
+`PermissionRequest` (agent tools) optionally carries the raw `args`; guards
+forward them for `exec`, `write_file`, `edit_file`, `read_file`, `list_dir`.
+`main.ts` emits `{ t: "permission", prompt }`; the card renders inline at the
+end of the transcript with a warning border, `Allow <tool>?`, the command or
+path, a diff for `write_file`/`edit_file` (`+`/`-` on diff backgrounds) and
+Yes / Yes, and don't ask again this session / No. Esc = No, clicking outside
+does nothing, and Enter is ignored for the first 300 ms.
+
+## Design system
+
+- Tokens in `theme.ts` are sampled from `refactoring-docs/design/*.png`
+  (`background #090B0D`, `surface #111719`, `border #244548`, `primary
+  #6BDAE1`, `secondary #75D3CE`, `on-surface #E5F3F4`, `muted #779698`,
+  `warning #E9A56C`, `error #EE7465`, `success #9CC876`). Components never
+  hardcode a colour.
+- 256-colour and 16-colour terminals get indexed colours
+  (`detectColorDepth`); `NO_COLOR` drops colour and relies on attributes
+  (inverse selection) and glyphs. `TARANTUL_ASCII=1` swaps glyphs for ASCII
+  fallbacks.
+- Timings: spinner 80 ms (`TARANTUL_REDUCED_MOTION=1` → static), stream flush
+  33 ms, toast lifetime 4 s (errors persist), double-Ctrl+C window 1.5 s.
+
+## Performance
+
+- `Transcript` is memoized, subscribes through selectors and its items are
+  memoized by identity; streaming updates only re-render the live region.
+- Measured with `bench/tui-render.bench.ts` (PTY, keystroke → redraw):
+  2-message session ≈ 3 ms, 2000-message session ≈ 3–9 ms median/p95
+  (before memoization: ~98 ms); first frame ≈ 440–600 ms after spawn.
+- `bench/tui.bench.ts` measures the pure reducer (1000 deltas ≈ 0.4 ms).
 
 ## Testing
 
-The Ink components themselves are not rendered in unit tests (no JSDOM /
-ink-testing-library in the dev deps); instead we test the pure parts:
+- `tests/state.test.ts` — slices, `applyUiEvent`, input helpers.
+- `tests/tui.test.ts` — theme, keymap, commands, formatters, markdown, store
+  (queue, modal queue, permission, toasts, palette).
+- `tests/settings-registry.test.ts` — settings sections/fields/edits against a
+  real `SettingsController`, onboarding helpers.
+- `tests/settings.test.ts` — `SettingsController` + `maskKey`.
+- `bun run tui:fixture` (`FIXTURE_MODE=chat|onboard|perf`) for manual/visual
+  checks without a provider.
 
-- `tests/state.test.ts` — split-state helpers + UiEvent application.
-- `tests/windowed-list.test.ts` — visibleRange math.
-- `tests/use-mouse.test.ts` — SGR mouse payload decoder.
-- `tests/use-terminal-cursor.test.ts` — ANSI escape sequences emitted by the cursor hook.
+## Terminal safety and gotchas
 
-Visual regressions are covered by running `bun run start agent` in a real
-terminal.
+- OpenTUI restores mouse tracking, raw mode and the alternate screen on
+  destroy and on SIGINT/SIGTERM/SIGHUP/…; `onExit` waits for `renderer.closed`
+  before the process exits. Logging is silenced for the mount lifetime.
+- `<scrollbox>` reserves a 2-column gutter even with the scrollbar hidden; the
+  transcript leaves `paddingRight` at 0 so the gutter is its right padding and
+  text aligns with the composer border.
+- `textarea.setText()` parks the cursor at offset 0 — helpers reset it to the
+  end after history recall / tab completion.
+- `Ctrl+M` is indistinguishable from Enter (both CR); don't bind it.
+- Expanded state and transcript are rendered in full; a 2000-message session is
+  kept fast by memoization rather than windowing.

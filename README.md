@@ -80,7 +80,7 @@ This creates `~/.tarantul/config.json` and a workspace at `~/.tarantul/workspace
 ### Run
 
 ```bash
-# Interactive CLI
+# Interactive CLI — fullscreen TUI (onboarding wizard on first run)
 bun run start agent
 
 # One-shot from an argument
@@ -92,6 +92,14 @@ echo "Summarize this README" | bun run start agent
 # OpenAI-compatible API server + chat channels
 bun run start serve
 ```
+
+The TUI runs in the alternate screen: `/help` lists commands, `Ctrl+P` opens the
+command palette, `Ctrl+N` / `Ctrl+O` start and switch sessions, `Ctrl+,` (or
+`/settings`) edits providers, model, tools and limits in place, and `Esc` / `Ctrl+C`
+close overlays and stop a running turn. Pass `TARANTUL_REDUCED_MOTION=1` for a
+static spinner, `TARANTUL_ASCII=1` for ASCII glyphs, or `NO_COLOR=1` for a
+monochrome UI. `bun run tui:fixture` runs the same UI with scripted responses and
+no provider.
 
 ---
 
@@ -252,7 +260,7 @@ src/
   api/          OpenAI-compatible HTTP server (Bun.serve)
   bus/          Async message queue for channel I/O
   channels/     Telegram, Slack, Discord adapters
-  cli/          REPL, rendering, argument parsing, /settings menu
+  cli/          Fullscreen TUI (tui/), plain fallback REPL, argument parsing
   command/      Slash-command router (/help, /stop, /status, /new, /settings)
   config/       Zod schemas, JSON loader, runtime paths
   cron/         Cron scheduler (croner)
@@ -302,7 +310,7 @@ bun run format           # biome format --write
 
 - Relative imports use a `.js` extension even for `.ts` files (`moduleResolution: bundler`).
 - The `@/*` path alias maps to `src/*`.
-- 409 tests across 13 suites (`agent-core`, `api`, `channels`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `skills`, `tools`, `utils`).
+- 601 tests across 20 files (`agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`).
 
 ---
 
