@@ -94,7 +94,7 @@ selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue
 ```
 
 - `UiEvent`s are additive: `assistant-delta/end`, `reasoning-delta`, `tool-start/end` (with raw
-  `name`), `notice`, `busy`, `replay`, `clear`, plus `permission`.
+  `name`), `notice`, `alert`, `busy`, `replay`, `clear`, plus `permission`.
 - `main.ts` owns turns (`runTurnTui`), persistence, memory consolidation,
   session switching/deletion and provider rebuilds (`SettingsController`
   hooks); the TUI owns every screen and prompt.
@@ -123,6 +123,15 @@ selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue
 submit and the palette all read from it. Every command is `local` (answered by
 the TUI through `TuiActions`); non-command input goes to `actions.submit`,
 which runs the router for unknown slashes and otherwise starts a chat turn.
+
+Slash commands are never echoed into the transcript and leave no transcript
+items: local command output (`/help`, `/status`, `/usage`) and command/action
+feedback (`No saved sessions yet.`, `Model: provider/id`, session
+switched/deleted, `Stopped.`, router responses) are shown as top-right alerts
+(`{ t: "alert" }` / `push-toast`). Alerts support multi-line text; multi-line
+command alerts stay 12 s, other info toasts 4 s, and error toasts persist until
+clicked. Plain chat lines still echo as `❯` user messages and go to the model;
+commands stay in input history for recall.
 
 | Key | Action |
 | --- | --- |
@@ -234,7 +243,8 @@ clicking anywhere on the block toggles between `▸ thinking...` (hidden) and
   (inverse selection) and glyphs. `TARANTUL_ASCII=1` swaps glyphs for ASCII
   fallbacks.
 - Timings: spinner 80 ms (`TARANTUL_REDUCED_MOTION=1` → static), stream flush
-  33 ms, toast lifetime 4 s (errors persist), double-Ctrl+C window 1.5 s.
+  33 ms, toast lifetime 4 s (multi-line command alerts 12 s, errors persist),
+  double-Ctrl+C window 1.5 s.
 
 ## Performance
 
@@ -250,8 +260,8 @@ clicking anywhere on the block toggles between `▸ thinking...` (hidden) and
 - `tests/state.test.ts` — slices, `applyUiEvent` (incl. reasoning/thinking
   flushing), input helpers.
 - `tests/tui.test.ts` — theme, keymap, commands, formatters, markdown, store
-  (queue, modal queue, permission, toasts, palette, reasoning coalescing,
-  `TuiHook` reasoning).
+  (queue, modal queue, permission, toasts, alerts, palette, reasoning
+  coalescing, `TuiHook` reasoning).
 - `tests/settings-registry.test.ts` — settings sections/fields/edits against a
   real `SettingsController`, provider detail, model wizard helpers, onboarding
   helpers.
