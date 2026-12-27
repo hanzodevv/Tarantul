@@ -1,7 +1,7 @@
-import { findByName } from "../../providers/registry.js";
+import { PROVIDERS, findByName } from "../../providers/registry.js";
 
 /**
- * Onboarding wizard data: the curated provider shortlist (the full 25-provider
+ * Onboarding wizard data: the curated provider shortlist (the full provider
  * registry is reachable through "Other…") and the provider → key → model steps.
  * Pure data + lookups, shared by the TUI onboarding view and its tests.
  */
@@ -78,7 +78,7 @@ export function providerRows(): ProviderRow[] {
   rows.push({
     name: "other",
     label: "Other…",
-    hint: "type any of the 25 supported providers",
+    hint: `type any of the ${PROVIDERS.length} supported providers`,
     defaultModel: "",
     needsKey: true,
     other: true,
