@@ -44,6 +44,10 @@ layout, performance or the agent ↔ UI boundary.
 The header's right side shows the workspace while idle and the spinner +
 elapsed seconds + `ctrl+c to cancel` while a turn runs.
 
+The row under the composer box shows the active model (click opens the model
+picker) and `queued: N` while messages wait; with reasoning effort configured
+the model reads `claude-sonnet [medium]`.
+
 ## Files
 
 | Path | Purpose |
@@ -131,9 +135,9 @@ which runs the router for unknown slashes and otherwise starts a chat turn.
 | `PgUp` / `PgDn` / `End` | scroll transcript / follow again |
 | `↑` / `↓` | history when the cursor is on the first/last draft line |
 
-Busy turns: messages wait in a queue (`queued: N` next to the model name) and
-drain when the turn ends. Settings sections: `↑↓`/`j`/`k`, `Enter`, `Esc`;
-inline secret fields mask input (`•`), paste is accepted.
+Busy turns: messages wait in a queue (`queued: N` on the row under the
+composer) and drain when the turn ends. Settings sections: `↑↓`/`j`/`k`,
+`Enter`, `Esc`; inline secret fields mask input (`•`), paste is accepted.
 
 ## Settings
 

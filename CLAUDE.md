@@ -16,7 +16,7 @@ bun test -t "name"          # run tests matching a name
 bun run typecheck           # tsc --noEmit (strict)
 bun run lint                # biome check src tests
 bun run format              # biome format --write src tests
-bun run tui:fixture         # scripted TUI with no provider/network (FIXTURE_MODE=chat|onboard|perf)
+bun run tui:fixture         # scripted TUI with no provider/network (FIXTURE_MODE=start|chat|onboard|perf)
 
 bun run start onboard       # create ~/.tarantul/config.json + workspace (TUI wizard when TTY)
 bun run start agent         # interactive fullscreen TUI; plain line REPL when not a TTY
@@ -33,7 +33,7 @@ There is no build step for normal use — Bun executes the TypeScript directly. 
 - The `@/*` path alias maps to `src/*` (tsconfig `paths`).
 - **Strict TypeScript with `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noFallthroughCasesInSwitch`.** Indexed access yields `T | undefined`; optional props cannot be assigned `undefined` explicitly. The linter (`biome`) treats unused vars/imports as errors and non-null assertions / `any` as warnings.
 - **Bun-native, zero-framework.** Use `Bun.spawn`, `Bun.file`, `Bun.write`, `Bun.serve()`, `Bun.which()` directly. The HTTP API is a raw `Bun.serve()` fetch handler — no Express/Hono. `bun:sqlite` backs the memory index.
-- **TUI code uses `@opentui/react`** (`/** @jsxImportSource @opentui/react */` in `.tsx` files); the older `src/cli/ink/` tree uses `ink`. Do not mix them in new code.
+- **TUI code uses `@opentui/react`** (`/** @jsxImportSource @opentui/react */` must be the first line of every `.tsx` file); `src/cli/tui/` is the only fullscreen UI. Do not reintroduce Ink.
 
 ## Architecture
 
@@ -55,7 +55,7 @@ Key subsystems:
 - **`skills/`** — `SkillsLoader` discovers `SKILL.md` files (YAML frontmatter) from `~/.tarantul/workspace/skills/` (priority) and the builtin `skills/` dir at repo root. Some skills are always-loaded; others load on context match.
 - **`command/`** — slash-command router (`router.ts`, `builtin.ts`) for channel/CLI commands (`/new`, `/stop`, `/restart`, `/status`, `/usage`, `/help`).
 - **`api/`** — OpenAI-compatible server: `POST /v1/chat/completions` (JSON + SSE), `GET /v1/models`, session CRUD (`/v1/sessions`, `/v1/sessions/:id`, `/v1/sessions/:id/clear`), `POST /v1/cancel`, `GET/PATCH /v1/settings`, `GET /v1/settings/providers`, `POST /v1/settings/model`, `GET /v1/status`, `GET /v1/usage[/:session_id]`, permission endpoints (`/v1/permissions/pending`, `/v1/permissions/:id/resolve`), `GET /v1/help`, `GET /health`; Bearer auth (`api.apiKey`), per-session mutex, session multiplexing via a `session_id` field. `permissions.ts` (`PermissionRegistry`) holds pending prompts for remote approval. See `docs/SERVE_MODE.md`.
-- **`cli/`** — `main.ts` (arg parser, `onboard`/`agent`/`serve`/`version`, wires config, provider, tools, MCP, memory, sessions). Active fullscreen UI: `tui/` (OpenTUI + React: `App.tsx`, `store.ts` reducer slices, `screen.ts`, `actions.ts`, components, `views/settings.tsx`, `views/onboard.tsx`, `settings/registry.ts` settings field definitions, `fixture.tsx`). Older Ink UI remains in `ink/`. Plain-REPL helpers: `repl.ts`, `render.ts`, `keyboard.ts`, `settings-menu.ts`, `onboarding.ts`, `chat-sessions.ts` (multi-session CLI ids + active pointer; all CLI chats share memory key `cli:direct`). `docs/CLI_TUI.md` documents the Ink tree.
+- **`cli/`** — `main.ts` (arg parser, `onboard`/`agent`/`serve`/`version`, wires config, provider, tools, MCP, memory, sessions). Fullscreen UI: `tui/` (OpenTUI + React: `App.tsx`, `store.ts` reducer slices, `screen.ts`, `actions.ts`, components, `views/settings.tsx`, `views/onboard.tsx`, `settings/registry.ts` settings field definitions, `fixture.tsx`). Non-TUI output and helpers: `render.ts` (`printResponse`/`printProgress` for `-m` and pipes, `displayWidth`, tool labels), `repl.ts` (CLI history, piped stdin), `chat-sessions.ts` (multi-session CLI ids + active pointer + leave-flow titles; all CLI chats share memory key `cli:direct`). `docs/CLI_TUI.md` documents the TUI architecture, keys, settings and gotchas.
 
 ## Performance-sensitive code
 
@@ -70,7 +70,7 @@ When touching these, prefer conditional-copy (return the same reference when not
 
 ## Tests
 
-`bun test` runs all suites in `tests/` (one file per area: `agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `onboarding`, `providers`, `scroll-thumb`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`, `windowed-list`). Coverage is enabled by default and the per-test timeout is 30s (`bunfig.toml`). `bench/` holds TUI benchmarks.
+`bun test` runs all suites in `tests/` (one file per area: `agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`). Coverage is enabled by default and the per-test timeout is 30s (`bunfig.toml`). `bench/` holds TUI benchmarks (`tui.bench.ts`, `tui-render.bench.ts`).
 
 ## Agent skills
 
