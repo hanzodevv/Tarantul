@@ -164,6 +164,14 @@ export function OnboardingView({
       if (key.name === "return" || key.name === "kpenter") {
         const model = step.value.trim() || step.provider.defaultModel;
         if (model.length > 0) {
+          if (!controller.providerModels(step.provider.name).includes(model)) {
+            const added = controller.addModel(step.provider.name, { id: model });
+            if (!added.ok) {
+              setNote({ text: added.error, tone: "error" });
+              key.preventDefault();
+              return;
+            }
+          }
           const result = controller.setModel(model);
           if (!result.ok) {
             setNote({ text: result.error, tone: "error" });
