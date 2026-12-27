@@ -31,10 +31,10 @@ export interface ComposerProps {
 }
 
 /**
- * Rounded input box: `❯` prompt, 1..8 line textarea (scrolls after that) and
- * the model name on the right (start-screen.png); while the agent works and
- * messages are waiting the right side shows `queued: N`. No placeholder text —
- * the mockups show an empty box with the block cursor.
+ * Rounded input box: `❯` prompt and a 1..8 line textarea (scrolls after that);
+ * the model name (start-screen.png) and `queued: N` sit on a row directly
+ * below the box, right-aligned. No placeholder text — the mockups show an
+ * empty box with the block cursor.
  */
 export function Composer({
   textareaRef,
@@ -66,7 +66,13 @@ export function Composer({
   };
 
   return (
-    <box flexShrink={0} paddingLeft={2} paddingRight={2} marginBottom={1}>
+    <box
+      flexShrink={0}
+      paddingLeft={2}
+      paddingRight={2}
+      marginBottom={1}
+      flexDirection="column"
+    >
       <box
         border
         borderStyle="rounded"
@@ -94,12 +100,19 @@ export function Composer({
           onSubmit={onSubmit}
           onContentChange={sync}
         />
-        <box flexDirection="row" flexShrink={0} gap={2}>
-          {queued > 0 ? <text fg={palette.secondary}>{`queued: ${queued}`}</text> : null}
-          <text fg={palette.muted} onMouseDown={() => onModelClick?.()}>
-            {shortModel(model)}
-          </text>
-        </box>
+      </box>
+      <box
+        height={1}
+        flexDirection="row"
+        justifyContent="flex-end"
+        paddingLeft={1}
+        paddingRight={1}
+        gap={2}
+      >
+        {queued > 0 ? <text fg={palette.secondary}>{`queued: ${queued}`}</text> : null}
+        <text fg={palette.muted} onMouseDown={() => onModelClick?.()}>
+          {shortModel(model)}
+        </text>
       </box>
     </box>
   );

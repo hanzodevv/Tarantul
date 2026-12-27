@@ -31,8 +31,9 @@ layout, performance or the agent ↔ UI boundary.
 │       overlay: modal (bottom-anchored) | command palette | autocomplete    │
 ├───────────────────────────────────────────────────────────────────────────┤
 │ composer (chat only):  ╭────────────────────────────────────────────────╮  │
-│                        │ ❯ draft                              claude-x  │  │
+│                        │ ❯ draft                                        │  │
 │                        ╰────────────────────────────────────────────────╯  │
+│                                                        model name · click  │
 ├───────────────────────────────────────────────────────────────────────────┤
 │ status bar:  key hints for the current context (↑↓ select · enter …)      │
 └───────────────────────────────────────────────────────────────────────────┘
