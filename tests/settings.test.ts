@@ -193,10 +193,7 @@ describe("SettingsController", () => {
       providers: {
         anthropic: {
           apiKey: "sk-ant-abcdefgh",
-          models: [
-            { id: "claude-sonnet", reasoningEffort: "high" },
-            { id: "claude-haiku" },
-          ],
+          models: [{ id: "claude-sonnet", reasoningEffort: "high" }, { id: "claude-haiku" }],
         },
       },
     });

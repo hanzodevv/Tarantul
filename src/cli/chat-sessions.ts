@@ -1,6 +1,6 @@
 /**
  * CLI multi-session helpers: session-id minting, the active-session pointer
- * file, fallback titles, and relative-time formatting. Deliberately Ink-free
+ * file, fallback titles, and relative-time formatting. Deliberately UI-agnostic
  * and side-effect-light so the pure pieces are unit-testable.
  *
  * Chat history is per-session (one `sessions/<key>.jsonl` per chat), but

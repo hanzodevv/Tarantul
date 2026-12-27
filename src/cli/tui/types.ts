@@ -18,7 +18,7 @@ export type TranscriptItem =
 /** A tool call currently executing (shown live, before it is finalized). */
 export interface RunningTool {
   id: string;
-  /** `name(arg)` chip kept for the legacy UI. */
+  /** `name(arg)` chip; kept as a fallback when the raw tool name is absent. */
   label: string;
   /** Raw tool name, e.g. "memory_search". */
   name: string;

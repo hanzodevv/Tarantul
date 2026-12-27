@@ -42,9 +42,8 @@ export function stripAnsi(s: string): string {
 }
 
 /**
- * Terminal display width in columns, matching Ink's own measurement via
- * `string-width` (handles ANSI escapes, wide CJK, emoji clusters, ZWJ and
- * variation selectors consistently).
+ * Terminal display width in columns, via `string-width` (handles ANSI escapes,
+ * wide CJK, emoji clusters, ZWJ and variation selectors consistently).
  */
 export function displayWidth(s: string): number {
   return stringWidth(s);
@@ -279,7 +278,7 @@ export function printProgress(text: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// Tool call labels — shared by the Ink UI's live tool rows.
+// Tool call labels — used for the TUI's live tool rows.
 // ---------------------------------------------------------------------------
 
 /** Extract a file/dir basename from an arg value of unknown shape. */

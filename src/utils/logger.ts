@@ -9,8 +9,9 @@ import pino, { type Logger, type LoggerOptions } from "pino";
  * flags. Instead the underlying pino logger is created on first use and can be
  * re-leveled at runtime via {@link setLogLevel}.
  *
- * The pretty transport writes to stderr (fd 2), never stdout — while Ink owns
- * stdout, any stray log line would corrupt its frame accounting.
+ * The pretty transport writes to stderr (fd 2), never stdout — while the
+ * fullscreen TUI owns stdout, any stray log line would corrupt its frame
+ * accounting.
  */
 
 let instance: Logger | null = null;

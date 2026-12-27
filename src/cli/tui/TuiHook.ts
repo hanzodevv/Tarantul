@@ -8,7 +8,7 @@ import type { UiBridge } from "./types.js";
  * Streaming hook that forwards the agent loop's lifecycle to the UI as
  * {@link UiEvent}s. One instance per turn; the UI maps the events to state.
  * Each tool call gets a stable id so its running→done transition updates the
- * right live row. Renderer-agnostic: used by both the OpenTUI and Ink UIs.
+ * right live row. Renderer-agnostic: the OpenTUI app consumes these events.
  */
 export class TuiHook extends AgentHook {
   private toolSeq = 0;

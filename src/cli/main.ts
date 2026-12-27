@@ -80,7 +80,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   let i = 0;
   while (i < argv.length) {
-    const arg = argv[i]!;
+    const arg = argv[i];
+    if (arg === undefined) break;
     if (arg.startsWith("--")) {
       const key = arg.slice(2);
       const next = argv[i + 1];
@@ -362,6 +363,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
   });
 
   const startedAt = Math.floor(Date.now() / 1000);
+  const turnMemory = memoryService;
 
   const { startApiServer } = await import("../api/server.js");
   const server = startApiServer(
@@ -372,10 +374,10 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
       modelName: cfg.agents.defaults.model,
       apiKey,
       getSystemPrompt,
-      wrapTurn: memoryService
+      wrapTurn: turnMemory
         ? (key, fn) => {
             activePermSessionKey = key;
-            return memoryService!.runWithSession(key, fn);
+            return turnMemory.runWithSession(key, fn);
           }
         : (key, fn) => {
             activePermSessionKey = key;
@@ -505,7 +507,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   // Interactive permission prompt: when the workspace guard blocks a command
   // or path, ask the user instead of hard-denying. Only wired for the TTY
   // REPL — one-shot/piped runs (and the API server) keep the hard deny. The
-  // prompter itself is late-bound once the Ink app owns stdin (see below).
+  // prompter itself is late-bound once the fullscreen TUI owns stdin (see below).
   let promptPermission: AskPermission | null = null;
   const canPrompt = process.stdin.isTTY && !oneShot;
   const askPermission: AskPermission | null = canPrompt
@@ -764,7 +766,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       .map((m) => ({ role: m["role"] as "user" | "assistant", text: m["content"] as string }));
   }
 
-  // --- session / model cores: shared by the legacy Ink selectors and TUI actions ---
+  // --- session / model cores: exposed to the TUI through TuiActions ---
 
   function hasSummaryContent(session: Session): boolean {
     const pending = session.messages.slice(session.lastConsolidated);

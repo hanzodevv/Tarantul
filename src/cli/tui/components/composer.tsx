@@ -69,13 +69,7 @@ export function Composer({
   };
 
   return (
-    <box
-      flexShrink={0}
-      paddingLeft={2}
-      paddingRight={2}
-      marginBottom={1}
-      flexDirection="column"
-    >
+    <box flexShrink={0} paddingLeft={2} paddingRight={2} marginBottom={1} flexDirection="column">
       <box
         border
         borderStyle="rounded"

@@ -3,10 +3,10 @@ import stringWidth from "string-width";
 /**
  * Display-width and grapheme helpers.
  *
- * Terminal layout must agree with the library Ink uses to measure text
+ * Terminal layout must measure text the same way the renderer does
  * (`string-width`), otherwise a single wide glyph/emoji can desynchronise
- * Ink's line accounting and leave stale rows behind. Everything in the TUI
- * that needs a column count or a cursor step goes through this module.
+ * column accounting and leave stale rows behind. Everything in the TUI that
+ * needs a column count or a cursor step goes through this module.
  */
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
