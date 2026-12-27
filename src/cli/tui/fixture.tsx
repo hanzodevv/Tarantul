@@ -16,6 +16,7 @@
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { loadConfig, saveConfig } from "../../config/loader.js";
+import type { ModelConfig } from "../../config/schema.js";
 import { SettingsController } from "../../config/settings.js";
 import type { Session } from "../../session/manager.js";
 import { SkillsLoader } from "../../skills/index.js";
@@ -113,18 +114,6 @@ interface FixtureSession {
   detail: string;
 }
 
-const PROVIDERS = [
-  { name: "anthropic", label: "Anthropic", modelCount: 2 },
-  { name: "openai", label: "OpenAI", modelCount: 3 },
-  { name: "ollama", label: "Ollama", modelCount: 1 },
-];
-
-const MODELS: Record<string, string[]> = {
-  anthropic: ["claude-sonnet", "claude-haiku"],
-  openai: ["gpt-5", "gpt-5-mini", "o4-mini"],
-  ollama: ["llama3.2"],
-};
-
 const DEMO_FILE = "/tmp/tarantul-tui-fixture/notes.md";
 const DEMO_CONTENT = [
   "# Notes",
@@ -163,12 +152,27 @@ async function main(): Promise<void> {
   cfg.agents.defaults.workspace = "/tmp/tarantul-tui-fixture/workspace";
   cfg.agents.defaults.reasoningEffort = "medium";
   cfg.providers.anthropic.apiKey = "sk-ant-fixture-key-1234567890";
-  if (!cfg.providers.anthropic.models.some((m) => m.id === "claude-sonnet")) {
-    cfg.providers.anthropic.models.push({ id: "claude-sonnet" });
-  }
-  if (!cfg.providers.anthropic.models.some((m) => m.id === "claude-haiku")) {
-    cfg.providers.anthropic.models.push({ id: "claude-haiku", reasoningEffort: "high" });
-  }
+  cfg.providers.openai.apiKey = "sk-openai-fixture-1234567890";
+  const upsertModel = (models: ModelConfig[], model: ModelConfig): void => {
+    const index = models.findIndex((m) => m.id === model.id);
+    if (index >= 0) models[index] = model;
+    else models.push(model);
+  };
+  upsertModel(cfg.providers.anthropic.models, {
+    id: "claude-sonnet",
+    displayName: "Claude Sonnet",
+    reasoningVariants: ["low", "medium", "high"],
+  });
+  upsertModel(cfg.providers.anthropic.models, {
+    id: "claude-haiku",
+    displayName: "Claude Haiku",
+    reasoningEffort: "high",
+    reasoningVariants: ["low", "high"],
+  });
+  upsertModel(cfg.providers.openai.models, { id: "gpt-5", displayName: "GPT-5" });
+  upsertModel(cfg.providers.openai.models, { id: "gpt-5-mini", displayName: "GPT-5 mini" });
+  upsertModel(cfg.providers.openai.models, { id: "o4-mini" });
+  upsertModel(cfg.providers.ollama.models, { id: "llama3.2", displayName: "Llama 3.2" });
   saveConfig(cfg, cfgPath);
   if (!existsSync(cfg.agents.defaults.workspace)) {
     mkdirSync(cfg.agents.defaults.workspace, { recursive: true });
@@ -267,6 +271,7 @@ async function main(): Promise<void> {
       version: "0.0.1",
       model: `${currentProvider}/${currentModel}`,
       reasoningEffort: controller.effectiveReasoningEffort(),
+      displayName: controller.activeModelDisplayName(),
       uptimeMs: 252_000,
       contextWindow: "default",
       sessionMessages: 8,
@@ -327,12 +332,17 @@ async function main(): Promise<void> {
         bridge.emitEvent({ t: "notice", text: `Deleted "${target.title}".`, tone: "info" });
       }
     },
-    listProviders: () => PROVIDERS.map((p) => ({ ...p, current: p.name === currentProvider })),
+    listProviders: () =>
+      controller.configuredProviders().map((p) => ({ ...p, current: p.name === currentProvider })),
     listModels: (provider) =>
-      (MODELS[provider] ?? []).map((id) => ({
-        id,
-        current: provider === currentProvider && id === currentModel,
-      })),
+      controller.providerModels(provider).map((id) => {
+        const displayName = controller.modelDisplayName(provider, id);
+        return {
+          id,
+          ...(displayName ? { displayName } : {}),
+          current: provider === currentProvider && id === currentModel,
+        };
+      }),
     setModel: (provider, modelId) => {
       const result = controller.setActiveModel(provider, modelId);
       if (!result.ok) {

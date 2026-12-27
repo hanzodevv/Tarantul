@@ -9,6 +9,14 @@ import {
   providerRows,
 } from "../src/cli/tui/onboarding.js";
 import {
+  MODEL_WIZARD_STEPS,
+  buildModelInput,
+  effortChoices,
+  initialModelDraft,
+  modelReviewRows,
+  validateModelStep,
+} from "../src/cli/tui/settings/model-wizard.js";
+import {
   type SettingsEnv,
   type SettingsField,
   buildSection,
@@ -34,6 +42,8 @@ function makeEnv(overrides: Partial<SettingsEnv> = {}) {
   let advancedPath = "";
   let exited = false;
   let pickedModel = false;
+  let addedModel: string | null = null;
+  let editedModel: { provider: string; modelId: string } | null = null;
   const session = {
     metadata: {
       usage: {
@@ -57,6 +67,12 @@ function makeEnv(overrides: Partial<SettingsEnv> = {}) {
     pickModel: () => {
       pickedModel = true;
     },
+    addModel: (providerName) => {
+      addedModel = providerName;
+    },
+    editModel: (providerName, modelId) => {
+      editedModel = { provider: providerName, modelId };
+    },
     exit: () => {
       exited = true;
     },
@@ -76,6 +92,8 @@ function makeEnv(overrides: Partial<SettingsEnv> = {}) {
     advancedPath: () => advancedPath,
     exited: () => exited,
     pickedModel: () => pickedModel,
+    addedModel: () => addedModel,
+    editedModel: () => editedModel,
   };
 }
 
@@ -329,6 +347,8 @@ describe("settings registry — providers, skills, usage, advanced", () => {
     const anthropic = field(providers.fields, "provider.anthropic");
     expect(anthropic.label).toBe("Anthropic");
     expect(anthropic.display).toBe("sk-a…7890");
+    expect(anthropic.opens).toBe("provider:anthropic");
+    expect(anthropic.edit).toBeUndefined();
     expect(field(providers.fields, "provider.openai").display).toBe("(not set)");
     expect(field(providers.fields, "provider.ollama").display).toBe("(not set) · local");
     expect(providers.fields[providers.fields.length - 1]?.edit?.kind).toBe("back");
@@ -339,10 +359,73 @@ describe("settings registry — providers, skills, usage, advanced", () => {
     expect(routing.edit.choices).toContain("anthropic");
     expect(routing.edit.apply("anthropic")).toEqual({ ok: true });
     expect(controller.overview().provider).toBe("anthropic");
+  });
 
-    if (anthropic.edit?.kind !== "text") throw new Error("expected text");
-    expect(anthropic.edit.apply("sk-new-key-abcdefghij")).toEqual({ ok: true });
+  it("provider detail shows the API key, model rows and Add model…", () => {
+    const { env, controller, addedModel, editedModel } = makeEnv();
+    const detail = buildSection("provider:anthropic", env);
+    expect(detail.id).toBe("provider:anthropic");
+    expect(detail.title).toBe("providers / Anthropic");
+    expect(detail.heading).toBe("Anthropic");
+    expect(labels(detail.fields)).toEqual(["API key", "claude-sonnet", "Add model…", "Back"]);
+
+    const key = field(detail.fields, "apiKey");
+    expect(key.display).toBe("sk-a…7890");
+    if (key.edit?.kind !== "text") throw new Error("expected masked text edit");
+    expect(key.edit.masked).toBe(true);
+    expect(key.edit.apply("sk-new-key-abcdefghij")).toEqual({ ok: true });
     expect(controller.getValue("providers.anthropic.apiKey")).toBe("sk-new-key-abcdefghij");
+
+    const modelRow = field(detail.fields, "model.claude-sonnet");
+    expect(modelRow.display).toBe("inherit defaults");
+    if (modelRow.edit?.kind !== "action") throw new Error("expected action");
+    modelRow.edit.run();
+    expect(editedModel()).toEqual({ provider: "anthropic", modelId: "claude-sonnet" });
+
+    const add = field(detail.fields, "add-model");
+    if (add.edit?.kind !== "action") throw new Error("expected action");
+    add.edit.run();
+    expect(addedModel()).toBe("anthropic");
+  });
+
+  it("provider detail summarizes display names, generation overrides and empty model lists", () => {
+    const { env, controller } = makeEnv();
+    const added = controller.addModel("anthropic", {
+      id: "claude-haiku",
+      displayName: "Claude Haiku",
+      maxTokens: 4096,
+      contextWindowTokens: 200000,
+      temperature: 0.4,
+      reasoningEffort: "high",
+      reasoningVariants: ["low", "high"],
+    });
+    expect(added).toEqual({ ok: true });
+    const detail = buildSection("provider:anthropic", env);
+    const haiku = field(detail.fields, "model.claude-haiku");
+    expect(haiku.label).toBe("Claude Haiku");
+    expect(haiku.display).toBe(
+      "claude-haiku · max 4096 · ctx 200000 · t 0.4 · effort high · variants low/high",
+    );
+
+    const openai = buildSection("provider:openai", env);
+    expect(labels(openai.fields)).toEqual([
+      "API key",
+      "(no models configured)",
+      "Add model…",
+      "Back",
+    ]);
+    expect(buildSection("provider:unknown", env).id).toBe("root");
+  });
+
+  it("root Model shows the active display name and reasoning effort", () => {
+    const { env, controller } = makeEnv();
+    controller.updateModel("anthropic", "claude-sonnet", {
+      id: "claude-sonnet",
+      displayName: "Claude Sonnet",
+      reasoningEffort: "medium",
+    });
+    const root = buildSection("root", env);
+    expect(field(root.fields, "model").display).toBe("Claude Sonnet [medium]");
   });
 
   it("Skills lists the available skills read-only and ends with Back", () => {
@@ -397,6 +480,151 @@ describe("settings registry — providers, skills, usage, advanced", () => {
   it("an unknown section id falls back to the root", () => {
     const { env } = makeEnv();
     expect(buildSection("does-not-exist", env).id).toBe("root");
+  });
+});
+
+describe("model wizard helpers", () => {
+  it("has the expected step order and initial drafts", () => {
+    expect([...MODEL_WIZARD_STEPS]).toEqual([
+      "id",
+      "displayName",
+      "variants",
+      "effort",
+      "maxTokens",
+      "contextWindow",
+      "temperature",
+      "review",
+    ]);
+    const fresh = initialModelDraft();
+    expect(fresh).toEqual({
+      id: "",
+      displayName: "",
+      reasoningVariants: ["low", "medium", "high"],
+      reasoningEffort: "inherit",
+      maxTokens: "",
+      contextWindowTokens: "",
+      temperature: "",
+    });
+
+    const existing = initialModelDraft({
+      id: "claude-sonnet",
+      displayName: "Claude Sonnet",
+      maxTokens: 4096,
+      temperature: 0.4,
+      reasoningEffort: null,
+      reasoningVariants: ["high", "low", "high"],
+    });
+    expect(existing).toEqual({
+      id: "claude-sonnet",
+      displayName: "Claude Sonnet",
+      reasoningVariants: ["low", "high"],
+      reasoningEffort: "none",
+      maxTokens: "4096",
+      contextWindowTokens: "",
+      temperature: "0.4",
+    });
+    expect(
+      initialModelDraft({ id: "m", reasoningEffort: "high", reasoningVariants: ["low"] })
+        .reasoningEffort,
+    ).toBe("inherit");
+  });
+
+  it("validates ids, duplicates, numbers, temperature and effort consistency", () => {
+    const base = initialModelDraft();
+    expect(validateModelStep("id", base).ok).toBe(false);
+    expect(validateModelStep("id", { ...base, id: "  claude-x " }).ok).toBe(true);
+    expect(
+      validateModelStep("id", { ...base, id: "claude-x" }, { existingIds: ["claude-x"] }).ok,
+    ).toBe(false);
+    expect(
+      validateModelStep(
+        "id",
+        { ...base, id: "claude-x" },
+        { existingId: "claude-x", existingIds: ["claude-x"] },
+      ).ok,
+    ).toBe(true);
+
+    expect(validateModelStep("maxTokens", { ...base, maxTokens: "" }).ok).toBe(true);
+    expect(validateModelStep("maxTokens", { ...base, maxTokens: "4096" }).ok).toBe(true);
+    expect(validateModelStep("maxTokens", { ...base, maxTokens: "abc" }).ok).toBe(false);
+    expect(validateModelStep("maxTokens", { ...base, maxTokens: "0" }).ok).toBe(false);
+    expect(validateModelStep("contextWindow", { ...base, contextWindowTokens: "1.5" }).ok).toBe(
+      false,
+    );
+
+    expect(validateModelStep("temperature", { ...base, temperature: "" }).ok).toBe(true);
+    expect(validateModelStep("temperature", { ...base, temperature: "1.25" }).ok).toBe(true);
+    expect(validateModelStep("temperature", { ...base, temperature: "2.1" }).ok).toBe(false);
+    expect(validateModelStep("temperature", { ...base, temperature: "-0.1" }).ok).toBe(false);
+    expect(validateModelStep("temperature", { ...base, temperature: "warm" }).ok).toBe(false);
+
+    expect(
+      validateModelStep("effort", {
+        ...base,
+        reasoningVariants: ["low"],
+        reasoningEffort: "high",
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateModelStep("effort", {
+        ...base,
+        reasoningVariants: ["low"],
+        reasoningEffort: "inherit",
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("maps the draft to controller input and lists effort choices", () => {
+    const draft = {
+      ...initialModelDraft(),
+      id: "  claude-sonnet  ",
+      displayName: " Claude Sonnet ",
+      reasoningVariants: ["high", "low"] as ("low" | "medium" | "high")[],
+      reasoningEffort: "high" as const,
+      maxTokens: "4096",
+      contextWindowTokens: "200000",
+      temperature: "0.4",
+    };
+    expect(buildModelInput(draft)).toEqual({
+      id: "claude-sonnet",
+      displayName: "Claude Sonnet",
+      reasoningVariants: ["low", "high"],
+      reasoningEffort: "high",
+      maxTokens: 4096,
+      contextWindowTokens: 200000,
+      temperature: 0.4,
+    });
+    expect(buildModelInput({ ...initialModelDraft(), id: "m", reasoningEffort: "none" })).toEqual({
+      id: "m",
+      reasoningVariants: ["low", "medium", "high"],
+      reasoningEffort: null,
+    });
+    expect(
+      buildModelInput({ ...initialModelDraft(), id: "m", reasoningEffort: "inherit" }),
+    ).toEqual({ id: "m", reasoningVariants: ["low", "medium", "high"] });
+
+    expect(effortChoices(["high", "low"])).toEqual(["inherit", "none", "low", "high"]);
+    expect(effortChoices([])).toEqual(["inherit", "none"]);
+  });
+
+  it("renders review rows with inherited defaults made explicit", () => {
+    const draft = initialModelDraft();
+    const rows = modelReviewRows(
+      "Anthropic",
+      { ...draft, id: "claude-x" },
+      {
+        maxTokens: 8192,
+        contextWindowTokens: 65536,
+        temperature: 0.1,
+      },
+    );
+    expect(rows).toContainEqual({ label: "Provider", value: "Anthropic" });
+    expect(rows).toContainEqual({ label: "Display name", value: "(uses model id)" });
+    expect(rows).toContainEqual({ label: "Reasoning variants", value: "low, medium, high" });
+    expect(rows).toContainEqual({ label: "Reasoning effort", value: "inherit (global default)" });
+    expect(rows).toContainEqual({ label: "Max tokens", value: "inherit (8192)" });
+    expect(rows).toContainEqual({ label: "Context window", value: "inherit (65536)" });
+    expect(rows).toContainEqual({ label: "Temperature", value: "inherit (0.1)" });
   });
 });
 

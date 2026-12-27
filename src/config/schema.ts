@@ -316,16 +316,16 @@ export function matchProvider(
 
   const modelStr = (model ?? config.agents.defaults.model).toLowerCase();
   const modelNormalized = modelStr.replace(/-/g, "_");
-  const modelPrefix = modelStr.includes("/") ? modelStr.split("/")[0]! : "";
+  const modelPrefix = modelStr.includes("/") ? (modelStr.split("/")[0] ?? "") : "";
   const normalizedPrefix = modelPrefix.replace(/-/g, "_");
 
   const kwMatches = (kw: string) => {
-    kw = kw.toLowerCase();
+    const lower = kw.toLowerCase();
     return (
-      kw.includes(modelStr) ||
-      kw === modelStr ||
-      modelStr.includes(kw) ||
-      modelNormalized.includes(kw.replace(/-/g, "_"))
+      lower.includes(modelStr) ||
+      lower === modelStr ||
+      modelStr.includes(lower) ||
+      modelNormalized.includes(lower.replace(/-/g, "_"))
     );
   };
 

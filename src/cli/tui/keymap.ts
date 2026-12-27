@@ -70,6 +70,14 @@ export const ONBOARD_HINTS: readonly Hint[] = [
   { key: "esc", label: "skip" },
 ];
 
+/** Add/edit model wizard inside settings. */
+export const MODEL_WIZARD_HINTS: readonly Hint[] = [
+  { key: "enter", label: "next" },
+  { key: "esc", label: "back" },
+  { key: "↑↓", label: "select" },
+  { key: "space", label: "toggle" },
+];
+
 /** Parse a legacy `SelectorSpec.hint` such as "↑↓ select · enter choose · esc cancel". */
 export function parseHint(spec: string | undefined): readonly Hint[] {
   if (!spec) return MODAL_HINTS;

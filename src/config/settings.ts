@@ -12,8 +12,8 @@ import { saveConfig } from "./loader.js";
 import {
   type Config,
   ConfigSchema,
-  ModelConfigSchema,
   type ModelConfig,
+  ModelConfigSchema,
   type ProviderConfig,
   REASONING_EFFORTS,
   type ReasoningEffort,
@@ -254,8 +254,7 @@ export class SettingsController {
     if (entry.models.some((m) => m.id === id)) {
       return { ok: false, error: `Model "${id}" already exists under ${spec.name}.` };
     }
-    const candidate: Record<string, unknown> = { id };
-    this.applyModelInput(candidate, input);
+    const candidate = buildModelCandidate(null, id, input);
     const checked = validateModelCandidate(candidate);
     if (!checked.ok) return checked;
     entry.models.push(checked.model);
@@ -275,14 +274,14 @@ export class SettingsController {
     if (!entry) return { ok: false, error: `Unknown provider: ${providerName}` };
     const index = entry.models.findIndex((m) => m.id === originalId);
     const existing = index >= 0 ? entry.models[index] : undefined;
-    if (!existing) return { ok: false, error: `Model "${originalId}" not found under ${spec.name}.` };
+    if (!existing)
+      return { ok: false, error: `Model "${originalId}" not found under ${spec.name}.` };
     const id = input.id.trim();
     if (!id) return { ok: false, error: "Model id cannot be empty." };
     if (entry.models.some((m, i) => i !== index && m.id === id)) {
       return { ok: false, error: `Model "${id}" already exists under ${spec.name}.` };
     }
-    const candidate: Record<string, unknown> = { ...existing, id };
-    this.applyModelInput(candidate, input);
+    const candidate = buildModelCandidate(existing, id, input);
     const checked = validateModelCandidate(candidate);
     if (!checked.ok) return checked;
 
@@ -298,27 +297,6 @@ export class SettingsController {
     this.persist();
     this.hooks.onProviderChange?.();
     return { ok: true };
-  }
-
-  private applyModelInput(target: Record<string, unknown>, input: ModelConfigInput): void {
-    const displayName = input.displayName?.trim() ?? "";
-    if (displayName.length > 0) target["displayName"] = displayName;
-    else delete target["displayName"];
-
-    const applyOptional = (key: string, value: number | undefined): void => {
-      if (value === undefined) delete target[key];
-      else target[key] = value;
-    };
-    applyOptional("maxTokens", input.maxTokens);
-    applyOptional("contextWindowTokens", input.contextWindowTokens);
-    applyOptional("temperature", input.temperature);
-
-    if (input.reasoningEffort === undefined) delete target["reasoningEffort"];
-    else target["reasoningEffort"] = input.reasoningEffort;
-
-    const variants = input.reasoningVariants;
-    if (variants === undefined) delete target["reasoningVariants"];
-    else target["reasoningVariants"] = REASONING_EFFORTS.filter((e) => variants.includes(e));
   }
 
   setTemperature(n: number): SettingsResult {
@@ -435,6 +413,46 @@ function bareModelId(raw: string): string {
 }
 
 type ModelCandidateResult = { ok: true; model: ModelConfig } | { ok: false; error: string };
+
+/**
+ * Build the raw config object for a model: generation fields outside the
+ * wizard's set are carried over from `existing`, managed fields come from
+ * `input` (omitted ones are absent so they inherit/clear on update).
+ */
+function buildModelCandidate(
+  existing: ModelConfig | null,
+  id: string,
+  input: ModelConfigInput,
+): Record<string, unknown> {
+  const candidate: Record<string, unknown> = { id };
+  if (existing) {
+    if (existing.contextBlockLimit !== undefined) {
+      candidate["contextBlockLimit"] = existing.contextBlockLimit;
+    }
+    if (existing.maxToolIterations !== undefined) {
+      candidate["maxToolIterations"] = existing.maxToolIterations;
+    }
+    if (existing.maxToolResultChars !== undefined) {
+      candidate["maxToolResultChars"] = existing.maxToolResultChars;
+    }
+    if (existing.providerRetryMode !== undefined) {
+      candidate["providerRetryMode"] = existing.providerRetryMode;
+    }
+  }
+  const displayName = input.displayName?.trim() ?? "";
+  if (displayName.length > 0) candidate["displayName"] = displayName;
+  if (input.maxTokens !== undefined) candidate["maxTokens"] = input.maxTokens;
+  if (input.contextWindowTokens !== undefined) {
+    candidate["contextWindowTokens"] = input.contextWindowTokens;
+  }
+  if (input.temperature !== undefined) candidate["temperature"] = input.temperature;
+  if (input.reasoningEffort !== undefined) candidate["reasoningEffort"] = input.reasoningEffort;
+  const variants = input.reasoningVariants;
+  if (variants !== undefined) {
+    candidate["reasoningVariants"] = REASONING_EFFORTS.filter((e) => variants.includes(e));
+  }
+  return candidate;
+}
 
 function validateModelCandidate(candidate: Record<string, unknown>): ModelCandidateResult {
   const effort = candidate["reasoningEffort"];

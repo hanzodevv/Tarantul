@@ -1,4 +1,5 @@
 import { formatUsageSummary, getSessionUsage } from "../../../agent/usage.js";
+import type { ModelConfig } from "../../../config/schema.js";
 import { type SettingsController, type SettingsResult, maskKey } from "../../../config/settings.js";
 import type { Session } from "../../../session/manager.js";
 import type { SkillsLoader } from "../../../skills/index.js";
@@ -61,8 +62,12 @@ export interface SettingsEnv {
   controller: SettingsController;
   skillsLoader: SkillsLoader;
   getSession: () => Session;
-  /** TUI-owned: opens the provider → model picker. */
+  /** TUI-owned: opens the settings model manager (provider → models + add model). */
   pickModel: () => void | Promise<void>;
+  /** TUI-owned: opens the add-model wizard for a provider. */
+  addModel: (providerName: string) => void;
+  /** TUI-owned: opens the edit-model wizard for an existing entry. */
+  editModel: (providerName: string, modelId: string) => void;
   /** Leaves settings back to chat. */
   exit: () => void;
   /** View-local draft path for the Advanced section. */
@@ -393,6 +398,50 @@ function generationSection(env: SettingsEnv): SettingsSection {
   };
 }
 
+function providerSuffix(p: { isOauth: boolean; isLocal: boolean }): string {
+  const badges = [p.isOauth ? "oauth" : null, p.isLocal ? "local" : null].filter(Boolean);
+  return badges.length > 0 ? ` · ${badges.join(", ")}` : "";
+}
+
+function providerApiKeyField(controller: SettingsController, providerName: string): SettingsField {
+  const key = maskKey(String(controller.getValue(`providers.${providerName}.apiKey`) ?? ""));
+  return {
+    id: "apiKey",
+    label: "API key",
+    display: key,
+    edit: {
+      kind: "text",
+      masked: true,
+      initial: () => "",
+      apply: (raw) => {
+        const trimmed = raw.trim();
+        if (trimmed.length === 0) return { ok: true };
+        return controller.setApiKey(providerName, trimmed);
+      },
+    },
+  };
+}
+
+function modelDisplaySummary(model: ModelConfig): string {
+  const parts: string[] = [];
+  const displayName = model.displayName?.trim();
+  if (displayName && displayName !== model.id) parts.push(model.id);
+  if (model.maxTokens !== undefined) parts.push(`max ${model.maxTokens}`);
+  if (model.contextWindowTokens !== undefined) parts.push(`ctx ${model.contextWindowTokens}`);
+  if (model.temperature !== undefined) parts.push(`t ${model.temperature}`);
+  if (model.reasoningEffort !== undefined) {
+    parts.push(`effort ${model.reasoningEffort ?? "none"}`);
+  }
+  if (model.reasoningVariants !== undefined) {
+    parts.push(
+      `variants ${model.reasoningVariants.length > 0 ? model.reasoningVariants.join("/") : "none"}`,
+    );
+  }
+  return parts.length > 0 ? parts.join(" · ") : "inherit defaults";
+}
+
+const PROVIDER_SECTION_PREFIX = "provider:";
+
 function providersSection(env: SettingsEnv): SettingsSection {
   const c = env.controller;
   const o = c.overview();
@@ -410,27 +459,51 @@ function providersSection(env: SettingsEnv): SettingsSection {
     },
   ];
   for (const p of c.providerList()) {
-    const badges = [p.isOauth ? "oauth" : null, p.isLocal ? "local" : null].filter(Boolean);
-    const suffix = badges.length > 0 ? ` · ${badges.join(", ")}` : "";
     const key = maskKey(String(c.getValue(`providers.${p.name}.apiKey`) ?? ""));
     fields.push({
       id: `provider.${p.name}`,
       label: p.label,
-      display: `${key}${suffix}`,
-      edit: {
-        kind: "text",
-        masked: true,
-        initial: () => "",
-        apply: (raw) => {
-          const trimmed = raw.trim();
-          if (trimmed.length === 0) return { ok: true };
-          return c.setApiKey(p.name, trimmed);
-        },
-      },
+      display: `${key}${providerSuffix(p)}`,
+      opens: `${PROVIDER_SECTION_PREFIX}${p.name}`,
     });
   }
   fields.push(backField());
   return { id: "providers", title: "providers", heading: "Provider / API keys", fields };
+}
+
+function providerDetailSection(providerName: string, env: SettingsEnv): SettingsSection | null {
+  const c = env.controller;
+  const provider = c.providerList().find((p) => p.name === providerName);
+  if (!provider) return null;
+  const keyField = providerApiKeyField(c, provider.name);
+  keyField.display = `${keyField.display}${providerSuffix(provider)}`;
+  const fields: SettingsField[] = [keyField];
+  const models = c.providerModelEntries(provider.name);
+  if (models.length === 0) {
+    fields.push({ id: "models.empty", label: "(no models configured)", display: "" });
+  } else {
+    for (const model of models) {
+      fields.push({
+        id: `model.${model.id}`,
+        label: model.displayName?.trim() || model.id,
+        display: modelDisplaySummary(model),
+        edit: { kind: "action", run: () => env.editModel(provider.name, model.id) },
+      });
+    }
+  }
+  fields.push({
+    id: "add-model",
+    label: "Add model…",
+    display: "",
+    edit: { kind: "action", run: () => env.addModel(provider.name) },
+  });
+  fields.push(backField());
+  return {
+    id: `${PROVIDER_SECTION_PREFIX}${provider.name}`,
+    title: `providers / ${provider.label}`,
+    heading: provider.label,
+    fields,
+  };
 }
 
 function apiSection(env: SettingsEnv): SettingsSection {
@@ -568,6 +641,9 @@ function advancedSection(env: SettingsEnv): SettingsSection {
 
 /** Build a section by id; an unknown id falls back to the root. */
 export function buildSection(id: string, env: SettingsEnv): SettingsSection {
+  if (id.startsWith(PROVIDER_SECTION_PREFIX)) {
+    return providerDetailSection(id.slice(PROVIDER_SECTION_PREFIX.length), env) ?? rootSection(env);
+  }
   switch (id) {
     case "tools":
       return toolsSection(env);

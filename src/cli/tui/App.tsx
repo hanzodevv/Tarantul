@@ -54,6 +54,7 @@ import {
 } from "./store.js";
 import { palette } from "./theme.js";
 import type { ReplayEntry, UiBridge } from "./types.js";
+import { ModelWizard, type ModelWizardResult } from "./views/model-wizard.js";
 import { type OnboardingResult, OnboardingView } from "./views/onboard.js";
 import { SettingsView } from "./views/settings.js";
 
@@ -125,7 +126,17 @@ export function App(props: TuiProps): ReactNode {
   const quittingRef = useRef(false);
   const toastTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   const [permissionIndex, setPermissionIndex] = useState(0);
-  const [modelPicker, setModelPicker] = useState<{ provider: string; ids: string[] } | null>(null);
+  const [modelPicker, setModelPicker] = useState<{
+    provider: string;
+    label?: string;
+    ids: string[];
+  } | null>(null);
+  const [modelWizard, setModelWizard] = useState<{
+    provider: string;
+    providerLabel: string;
+    existingId: string | null;
+    returnToList: boolean;
+  } | null>(null);
   const [settingsTitle, setSettingsTitle] = useState("");
   const advancedPathRef = useRef("");
 
@@ -340,6 +351,108 @@ export function App(props: TuiProps): ReactNode {
       });
     }
   }, [actions, store]);
+
+  const openSettingsModelList = useCallback(
+    async (providerName: string, providerLabel: string): Promise<void> => {
+      const controller = props.settings.controller;
+      const entries = controller.providerModelEntries(providerName);
+      const overview = controller.overview();
+      const activeProvider = overview.resolvedProvider;
+      const rawModel = overview.model;
+      const activeModelId = rawModel.includes("/")
+        ? rawModel.split("/").slice(1).join("/")
+        : rawModel;
+      setModelPicker({
+        provider: providerName,
+        label: providerLabel,
+        ids: entries.map((m) => m.id),
+      });
+      const options: { label: string; detail?: string }[] = entries.map((m) => {
+        const name = m.displayName?.trim() || m.id;
+        const current = providerName === activeProvider && m.id === activeModelId;
+        return {
+          label: name + (current ? "  (current)" : ""),
+          ...(m.displayName ? { detail: m.id } : {}),
+        };
+      });
+      options.push({ label: "Add model…", detail: "new" });
+      const modelIndex = await askModal(store, {
+        title: `Select model — ${providerLabel}`,
+        options,
+        escResolvesTo: null,
+        accent: "info",
+        hint: "↑↓ select · enter choose · esc cancel",
+      });
+      setModelPicker(null);
+      if (modelIndex === null) return;
+      if (modelIndex === entries.length) {
+        setModelWizard({
+          provider: providerName,
+          providerLabel,
+          existingId: null,
+          returnToList: true,
+        });
+        return;
+      }
+      const model = entries[modelIndex];
+      if (!model) return;
+      const result = actions.setModel(providerName, model.id);
+      if (result.ok) {
+        store.dispatch({ type: "set-model", model: `${providerName}/${model.id}` });
+      } else if (result.error) {
+        store.dispatch({
+          type: "event",
+          e: { t: "notice", text: result.error, tone: "error" },
+        });
+      }
+    },
+    [actions, props.settings.controller, store],
+  );
+
+  const openSettingsModelManager = useCallback(async (): Promise<void> => {
+    const controller = props.settings.controller;
+    const activeProvider = controller.overview().resolvedProvider;
+    const providers = controller
+      .providerList()
+      .map((p, index) => ({
+        provider: p,
+        modelCount: controller.providerModels(p.name).length,
+        index,
+      }))
+      .sort((a, b) => Number(b.modelCount > 0) - Number(a.modelCount > 0) || a.index - b.index)
+      .map((entry) => entry.provider);
+    const providerIndex = await askModal(store, {
+      title: "Select provider",
+      options: providers.map((p) => {
+        const count = controller.providerModels(p.name).length;
+        return {
+          label: p.label + (p.name === activeProvider ? "  (current)" : ""),
+          detail: `${count} model${count === 1 ? "" : "s"}`,
+        };
+      }),
+      escResolvesTo: null,
+      accent: "info",
+      hint: "↑↓ select · enter open · esc cancel",
+    });
+    if (providerIndex === null) return;
+    const provider = providers[providerIndex];
+    if (!provider) return;
+    await openSettingsModelList(provider.name, provider.label);
+  }, [openSettingsModelList, props.settings.controller, store]);
+
+  const handleModelWizardDone = useCallback(
+    (result: ModelWizardResult): void => {
+      const current = modelWizard;
+      setModelWizard(null);
+      if (!result.saved) return;
+      const label = result.input?.displayName?.trim() || result.input?.id || "model";
+      store.dispatch({ type: "push-toast", text: `Model saved: ${label}`, tone: "info" });
+      if (current?.returnToList) {
+        void openSettingsModelList(current.provider, current.providerLabel);
+      }
+    },
+    [modelWizard, openSettingsModelList, store],
+  );
 
   const stopTurn = useCallback((): void => {
     if (!actions.stop()) {
@@ -729,7 +842,29 @@ export function App(props: TuiProps): ReactNode {
       controller: props.settings.controller,
       skillsLoader: props.settings.skillsLoader,
       getSession: props.settings.getSession,
-      pickModel: () => openModelPicker(),
+      pickModel: () => openSettingsModelManager(),
+      addModel: (providerName) => {
+        const label =
+          props.settings.controller.providerList().find((p) => p.name === providerName)?.label ??
+          providerName;
+        setModelWizard({
+          provider: providerName,
+          providerLabel: label,
+          existingId: null,
+          returnToList: false,
+        });
+      },
+      editModel: (providerName, modelId) => {
+        const label =
+          props.settings.controller.providerList().find((p) => p.name === providerName)?.label ??
+          providerName;
+        setModelWizard({
+          provider: providerName,
+          providerLabel: label,
+          existingId: modelId,
+          returnToList: false,
+        });
+      },
       exit: () => store.dispatch({ type: "set-view", view: { kind: "chat" } }),
       advanced: {
         get: () => advancedPathRef.current,
@@ -738,7 +873,7 @@ export function App(props: TuiProps): ReactNode {
         },
       },
     }),
-    [openModelPicker, props.settings, store],
+    [openSettingsModelManager, props.settings, store],
   );
 
   const handleOnboardDone = useCallback(
@@ -788,7 +923,9 @@ export function App(props: TuiProps): ReactNode {
   const paletteIndex = Math.min(state.palette.index, Math.max(0, paletteItems.length - 1));
   const modelPreview =
     modelPicker && modal
-      ? `Model: ${modelPicker.provider}/${modelPicker.ids[state.modalIndex] ?? ""}`
+      ? state.modalIndex < modelPicker.ids.length
+        ? `Model: ${modelPicker.provider}/${modelPicker.ids[state.modalIndex] ?? ""}`
+        : `Add a new model under ${modelPicker.label ?? modelPicker.provider}`
       : undefined;
 
   if (tooSmall) {
@@ -838,7 +975,7 @@ export function App(props: TuiProps): ReactNode {
         <SettingsView
           env={settingsEnv}
           store={store}
-          modalOpen={modal !== null}
+          modalOpen={modal !== null || modelWizard !== null}
           onTitle={setSettingsTitle}
         />
       ) : null}
@@ -905,6 +1042,22 @@ export function App(props: TuiProps): ReactNode {
         />
       )}
       <StatusBar hints={hints} />
+      {modelWizard ? (
+        <ModelWizard
+          controller={props.settings.controller}
+          providerName={modelWizard.provider}
+          providerLabel={modelWizard.providerLabel}
+          existing={
+            modelWizard.existingId
+              ? (props.settings.controller
+                  .providerModelEntries(modelWizard.provider)
+                  .find((m) => m.id === modelWizard.existingId) ?? null)
+              : null
+          }
+          workspace={props.workspace}
+          onDone={handleModelWizardDone}
+        />
+      ) : null}
       <Toasts
         toasts={state.toasts}
         width={width}
