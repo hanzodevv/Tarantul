@@ -174,13 +174,13 @@ async function main(): Promise<void> {
   upsertModel(cfg.providers.anthropic.models, {
     id: "claude-sonnet",
     displayName: "Claude Sonnet",
-    reasoningVariants: ["low", "medium", "high"],
+    reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"],
   });
   upsertModel(cfg.providers.anthropic.models, {
     id: "claude-haiku",
     displayName: "Claude Haiku",
     reasoningEffort: "high",
-    reasoningVariants: ["low", "high"],
+    reasoningVariants: ["none", "low", "high"],
   });
   upsertModel(cfg.providers.openai.models, { id: "gpt-5", displayName: "GPT-5" });
   upsertModel(cfg.providers.openai.models, { id: "gpt-5-mini", displayName: "GPT-5 mini" });

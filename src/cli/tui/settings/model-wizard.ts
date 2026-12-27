@@ -1,7 +1,7 @@
 import {
   type ModelConfig,
-  REASONING_EFFORTS,
-  type ReasoningEffort,
+  REASONING_VARIANTS,
+  type ReasoningVariant,
 } from "../../../config/schema.js";
 import type { ModelConfigInput } from "../../../config/settings.js";
 
@@ -23,12 +23,12 @@ export const MODEL_WIZARD_STEPS = [
 
 export type ModelWizardStepId = (typeof MODEL_WIZARD_STEPS)[number];
 
-export type EffortChoice = "inherit" | "none" | ReasoningEffort;
+export type EffortChoice = "inherit" | ReasoningVariant;
 
 export interface ModelWizardDraft {
   id: string;
   displayName: string;
-  reasoningVariants: ReasoningEffort[];
+  reasoningVariants: ReasoningVariant[];
   reasoningEffort: EffortChoice;
   maxTokens: string;
   contextWindowTokens: string;
@@ -43,20 +43,28 @@ export interface ModelWizardDefaults {
 
 export type ModelStepCheck = { ok: true } | { ok: false; error: string };
 
-/** Reasoning effort choices for the effort step: inherit, off, then supported levels. */
-export function effortChoices(variants: readonly ReasoningEffort[]): EffortChoice[] {
-  return ["inherit", "none", ...REASONING_EFFORTS.filter((e) => variants.includes(e))];
+/** Reasoning effort choices for the effort step: inherit + the selected variants. */
+export function effortChoices(variants: readonly ReasoningVariant[]): EffortChoice[] {
+  return ["inherit", ...REASONING_VARIANTS.filter((variant) => variants.includes(variant))];
 }
 
 /** Initial draft for a new model (`existing` omitted) or an existing entry. */
 export function initialModelDraft(existing?: ModelConfig | null): ModelWizardDraft {
-  const variants: ReasoningEffort[] = existing?.reasoningVariants
-    ? REASONING_EFFORTS.filter((e) => existing.reasoningVariants?.includes(e))
-    : [...REASONING_EFFORTS];
+  let variants: ReasoningVariant[] = existing?.reasoningVariants
+    ? REASONING_VARIANTS.filter((variant) => existing.reasoningVariants?.includes(variant))
+    : [...REASONING_VARIANTS];
   let effort: EffortChoice = "inherit";
   if (existing) {
-    if (existing.reasoningEffort === null) effort = "none";
-    else if (existing.reasoningEffort) {
+    if (existing.reasoningEffort === null) {
+      effort = "none";
+      // Legacy configs may carry an explicit null with variants that predate
+      // the "none" option; keep the current off state valid in the draft.
+      if (!variants.includes("none")) {
+        variants = REASONING_VARIANTS.filter(
+          (variant) => variant === "none" || variants.includes(variant),
+        );
+      }
+    } else if (existing.reasoningEffort) {
       effort = variants.includes(existing.reasoningEffort) ? existing.reasoningEffort : "inherit";
     }
   }
@@ -100,7 +108,7 @@ export function validateModelStep(
     }
     case "effort": {
       const effort = draft.reasoningEffort;
-      if (effort !== "inherit" && effort !== "none" && !draft.reasoningVariants.includes(effort)) {
+      if (effort !== "inherit" && !draft.reasoningVariants.includes(effort)) {
         return { ok: false, error: "Pick an effort from the model's reasoning variants." };
       }
       return { ok: true };
@@ -127,7 +135,9 @@ export function validateModelStep(
 export function buildModelInput(draft: ModelWizardDraft): ModelConfigInput {
   const input: ModelConfigInput = {
     id: draft.id.trim(),
-    reasoningVariants: REASONING_EFFORTS.filter((e) => draft.reasoningVariants.includes(e)),
+    reasoningVariants: REASONING_VARIANTS.filter((variant) =>
+      draft.reasoningVariants.includes(variant),
+    ),
   };
   const name = draft.displayName.trim();
   if (name.length > 0) input.displayName = name;

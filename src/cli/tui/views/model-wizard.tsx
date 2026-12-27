@@ -3,7 +3,7 @@
 import type { InputRenderable, KeyEvent } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useRef, useState } from "react";
-import { type ModelConfig, REASONING_EFFORTS } from "../../../config/schema.js";
+import { type ModelConfig, REASONING_VARIANTS } from "../../../config/schema.js";
 import type { ModelConfigInput, SettingsController } from "../../../config/settings.js";
 import { displayWidth } from "../../render.js";
 import { Header, StatusBar } from "../components/frame.js";
@@ -104,7 +104,7 @@ function stepPrompt(
     case "displayName":
       return "Name shown in the UI (blank uses the model id):";
     case "variants":
-      return "Select the reasoning levels this model supports (space toggles):";
+      return "Select the reasoning variants this model supports (space toggles):";
     case "effort":
       return "Default reasoning effort for this model:";
     case "maxTokens":
@@ -200,7 +200,7 @@ export function ModelWizard({
     if (currentStep === "variants") {
       const choices = effortChoices(draft.reasoningVariants);
       if (!choices.includes(draft.reasoningEffort)) {
-        nextDraft = { ...draft, reasoningEffort: choices[0] ?? "none" };
+        nextDraft = { ...draft, reasoningEffort: choices[0] ?? "inherit" };
         setDraft(nextDraft);
       }
     }
@@ -208,7 +208,7 @@ export function ModelWizard({
   };
 
   const toggleVariantAt = (index: number): void => {
-    const effort = REASONING_EFFORTS[index];
+    const effort = REASONING_VARIANTS[index];
     if (!effort) return;
     setError(null);
     setDraft((prev) => {
@@ -216,7 +216,7 @@ export function ModelWizard({
       const raw = selected
         ? prev.reasoningVariants.filter((e) => e !== effort)
         : [...prev.reasoningVariants, effort];
-      const reasoningVariants = REASONING_EFFORTS.filter((e) => raw.includes(e));
+      const reasoningVariants = REASONING_VARIANTS.filter((e) => raw.includes(e));
       const choices = effortChoices(reasoningVariants);
       const reasoningEffort = choices.includes(prev.reasoningEffort)
         ? prev.reasoningEffort
@@ -238,12 +238,12 @@ export function ModelWizard({
   useKeyboard((key: KeyEvent) => {
     if (currentStep === "variants") {
       if (key.name === "up" || (key.name === "k" && !key.ctrl && !key.meta)) {
-        setListIndex((i) => (i - 1 + REASONING_EFFORTS.length) % REASONING_EFFORTS.length);
+        setListIndex((i) => (i - 1 + REASONING_VARIANTS.length) % REASONING_VARIANTS.length);
         key.preventDefault();
         return;
       }
       if (key.name === "down" || (key.name === "j" && !key.ctrl && !key.meta)) {
-        setListIndex((i) => (i + 1) % REASONING_EFFORTS.length);
+        setListIndex((i) => (i + 1) % REASONING_VARIANTS.length);
         key.preventDefault();
         return;
       }
@@ -359,7 +359,7 @@ export function ModelWizard({
           ) : null}
 
           {currentStep === "variants"
-            ? REASONING_EFFORTS.map((effort, i) => {
+            ? REASONING_VARIANTS.map((effort, i) => {
                 const selected = i === listIndex;
                 const checked = draft.reasoningVariants.includes(effort);
                 return (

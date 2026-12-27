@@ -1,10 +1,12 @@
+import type { ReasoningEffort } from "../../config/schema.js";
+
 /** Snapshot behind `/status`, assembled by main.ts. */
 export interface StatusInfo {
   version: string;
   /** Full model id as configured, e.g. `anthropic/claude-opus-4-5`. */
   model: string;
   /** Effective reasoning effort for the active model, when set. */
-  reasoningEffort?: "low" | "medium" | "high" | null;
+  reasoningEffort?: ReasoningEffort | null;
   /** Display name of the active model, when configured. */
   displayName?: string | null;
   uptimeMs: number;

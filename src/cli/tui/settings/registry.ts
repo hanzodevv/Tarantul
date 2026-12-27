@@ -1,5 +1,9 @@
 import { formatUsageSummary, getSessionUsage } from "../../../agent/usage.js";
-import type { ModelConfig } from "../../../config/schema.js";
+import {
+  type ModelConfig,
+  REASONING_VARIANTS,
+  type ReasoningEffort,
+} from "../../../config/schema.js";
 import { type SettingsController, type SettingsResult, maskKey } from "../../../config/settings.js";
 import type { Session } from "../../../session/manager.js";
 import type { SkillsLoader } from "../../../skills/index.js";
@@ -75,7 +79,7 @@ export interface SettingsEnv {
 }
 
 export const SEARCH_PROVIDERS = ["duckduckgo", "searxng", "brave", "tavily"] as const;
-export const REASONING_CHOICES = ["low", "medium", "high", "none"] as const;
+export const REASONING_CHOICES = REASONING_VARIANTS;
 export const RETRY_MODES = ["standard", "persistent"] as const;
 
 export const ROOT_SECTION = "root";
@@ -390,7 +394,7 @@ function generationSection(env: SettingsEnv): SettingsSection {
           current: () => c.overview().reasoningEffort ?? "none",
           choices: REASONING_CHOICES,
           apply: (value) =>
-            c.setReasoningEffort(value === "none" ? null : (value as "low" | "medium" | "high")),
+            c.setReasoningEffort(value === "none" ? null : (value as ReasoningEffort)),
         },
       },
       backField(),

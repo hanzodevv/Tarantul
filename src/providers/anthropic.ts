@@ -386,6 +386,8 @@ export class AnthropicProvider extends LLMProvider {
         low: 1024,
         medium: 4096,
         high: Math.max(8192, maxTokens),
+        xhigh: Math.max(16_384, maxTokens),
+        max: Math.max(32_768, maxTokens),
       };
       const budget = budgetMap[effort] ?? 4096;
       kwargs["thinking"] = { type: "enabled", budget_tokens: budget };

@@ -138,8 +138,8 @@ describe("ModelConfigSchema + provider models", () => {
             {
               id: "claude-sonnet",
               display_name: "Claude Sonnet",
-              reasoning_effort: "medium",
-              reasoning_variants: ["low", "medium", "high"],
+              reasoning_effort: "xhigh",
+              reasoning_variants: ["none", "low", "medium", "high", "xhigh", "max"],
             },
           ],
         },
@@ -147,8 +147,17 @@ describe("ModelConfigSchema + provider models", () => {
     });
     const model = cfg.providers.anthropic.models[0];
     expect(model?.displayName).toBe("Claude Sonnet");
-    expect(model?.reasoningEffort).toBe("medium");
-    expect(model?.reasoningVariants).toEqual(["low", "medium", "high"]);
+    expect(model?.reasoningEffort).toBe("xhigh");
+    expect(model?.reasoningVariants).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
+    expect(
+      ConfigSchema.safeParse({
+        providers: { anthropic: { models: [{ id: "m", reasoningVariants: ["extreme"] }] } },
+      }).success,
+    ).toBe(false);
+    expect(
+      ConfigSchema.parse({ agents: { defaults: { reasoningEffort: "max" } } }).agents.defaults
+        .reasoningEffort,
+    ).toBe("max");
   });
 });
 

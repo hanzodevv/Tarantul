@@ -219,7 +219,7 @@ describe("SettingsController", () => {
         anthropic: {
           apiKey: "sk-ant-abcdefgh",
           models: [
-            { id: "claude-sonnet", reasoningVariants: ["low", "high"] },
+            { id: "claude-sonnet", reasoningVariants: ["none", "low", "high"] },
             { id: "claude-haiku" },
           ],
         },
@@ -227,11 +227,11 @@ describe("SettingsController", () => {
     });
     const settings = new SettingsController(cfg, configPath);
 
-    expect(settings.activeModelReasoningChoices()).toEqual(["low", "high"]);
+    expect(settings.activeModelReasoningChoices()).toEqual(["none", "low", "high"]);
     const rejected = settings.setActiveModelReasoningEffort("medium");
     expect(rejected.ok).toBe(false);
     if (rejected.ok) throw new Error("expected rejection");
-    expect(rejected.error).toContain("low, high");
+    expect(rejected.error).toContain("none, low, high");
     expect(settings.effectiveReasoningEffort()).toBe("medium");
 
     expect(settings.setActiveModelReasoningEffort("high")).toEqual({ ok: true });
@@ -244,18 +244,30 @@ describe("SettingsController", () => {
     expect(settings.effectiveReasoningEffort()).toBeNull();
 
     settings.setActiveModel("anthropic", "claude-haiku");
-    expect(settings.activeModelReasoningChoices()).toEqual(["low", "medium", "high"]);
-    expect(settings.setActiveModelReasoningEffort("low")).toEqual({ ok: true });
-    expect(cfg.providers.anthropic.models[1]?.reasoningEffort).toBe("low");
+    expect(settings.activeModelReasoningChoices()).toEqual([
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(settings.setActiveModelReasoningEffort("xhigh")).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[1]?.reasoningEffort).toBe("xhigh");
+    expect(settings.setActiveModelReasoningEffort("max")).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[1]?.reasoningEffort).toBe("max");
   });
 
-  it("/effort falls back to the global default without a model entry; empty variants allow none only", () => {
+  it("/effort falls back to the global default without a model entry; variants gate every level", () => {
     const cfg = ConfigSchema.parse({
       agents: { defaults: { provider: "anthropic", model: "ghost" } },
       providers: {
         anthropic: {
           apiKey: "sk-ant-abcdefgh",
-          models: [{ id: "locked", reasoningVariants: [] }],
+          models: [
+            { id: "locked", reasoningVariants: [] },
+            { id: "off-only", reasoningVariants: ["none"] },
+          ],
         },
       },
     });
@@ -270,9 +282,14 @@ describe("SettingsController", () => {
     const blocked = settings.setActiveModelReasoningEffort("low");
     expect(blocked.ok).toBe(false);
     if (blocked.ok) throw new Error("expected rejection");
-    expect(blocked.error).toContain("allowed: none");
+    expect(blocked.error).toContain("allowed: no variants");
+    expect(settings.setActiveModelReasoningEffort(null).ok).toBe(false);
+
+    settings.setActiveModel("anthropic", "off-only");
+    expect(settings.activeModelReasoningChoices()).toEqual(["none"]);
+    expect(settings.setActiveModelReasoningEffort("low").ok).toBe(false);
     expect(settings.setActiveModelReasoningEffort(null)).toEqual({ ok: true });
-    expect(cfg.providers.anthropic.models[0]?.reasoningEffort).toBeNull();
+    expect(cfg.providers.anthropic.models[1]?.reasoningEffort).toBeNull();
   });
 
   it("overview reflects live mutations", () => {
@@ -375,7 +392,7 @@ describe("SettingsController — model entries", () => {
       id: "m2",
       displayName: "",
       reasoningEffort: null,
-      reasoningVariants: ["high"],
+      reasoningVariants: ["high", "none"],
     });
     expect(result).toEqual({ ok: true });
     const entry = cfg.providers.anthropic.models[0];
@@ -384,7 +401,47 @@ describe("SettingsController — model entries", () => {
     expect(entry?.displayName).toBeUndefined();
     expect(entry?.maxTokens).toBeUndefined();
     expect(entry?.reasoningEffort).toBeNull();
-    expect(entry?.reasoningVariants).toEqual(["high"]);
+    expect(entry?.reasoningVariants).toEqual(["none", "high"]);
+  });
+
+  it("rejects an effort (including none) outside the model's variants", () => {
+    const cfg = ConfigSchema.parse({
+      providers: {
+        anthropic: {
+          apiKey: "k",
+          models: [{ id: "m", reasoningEffort: "low", reasoningVariants: ["low"] }],
+        },
+      },
+    });
+    const settings = new SettingsController(cfg, configPath);
+    expect(
+      settings.updateModel("anthropic", "m", {
+        id: "m",
+        reasoningEffort: null,
+        reasoningVariants: ["low"],
+      }).ok,
+    ).toBe(false);
+    expect(
+      settings.updateModel("anthropic", "m", {
+        id: "m",
+        reasoningEffort: "xhigh",
+        reasoningVariants: ["low", "none"],
+      }).ok,
+    ).toBe(false);
+    expect(
+      settings.updateModel("anthropic", "m", {
+        id: "m",
+        reasoningEffort: "xhigh",
+        reasoningVariants: ["none", "low", "xhigh", "max"],
+      }),
+    ).toEqual({ ok: true });
+    expect(cfg.providers.anthropic.models[0]?.reasoningEffort).toBe("xhigh");
+    expect(cfg.providers.anthropic.models[0]?.reasoningVariants).toEqual([
+      "none",
+      "low",
+      "xhigh",
+      "max",
+    ]);
   });
 
   it("updateModel rejects duplicates / missing entries and keeps unmanaged traits valid", () => {

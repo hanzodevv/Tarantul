@@ -41,9 +41,12 @@ export const ChannelsConfigSchema = withAliases(
 
 export type ChannelsConfig = z.infer<typeof ChannelsConfigSchema>;
 
-export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
+export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+export const REASONING_VARIANTS = ["none", ...REASONING_EFFORTS] as const;
+export type ReasoningVariant = (typeof REASONING_VARIANTS)[number];
 export const ReasoningEffortSchema = z.enum(REASONING_EFFORTS);
+export const ReasoningVariantSchema = z.enum(REASONING_VARIANTS);
 
 export const AgentDefaultsSchema = withAliases(
   z.object({
@@ -92,8 +95,8 @@ export const ModelConfigSchema = withAliases(
     maxToolResultChars: z.number().int().positive().optional(),
     providerRetryMode: z.enum(["standard", "persistent"]).optional(),
     reasoningEffort: ReasoningEffortSchema.nullable().optional(),
-    /** Reasoning levels this model supports (omitted = all three). */
-    reasoningVariants: z.array(ReasoningEffortSchema).optional(),
+    /** Reasoning effort variants this model supports (omitted = all six, including none). */
+    reasoningVariants: z.array(ReasoningVariantSchema).optional(),
   }),
 );
 

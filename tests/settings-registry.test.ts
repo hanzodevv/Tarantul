@@ -267,9 +267,13 @@ describe("settings registry — generation, api, agent", () => {
 
     const effort = field(gen.fields, "reasoningEffort");
     if (effort.edit?.kind !== "choice") throw new Error("expected choice");
-    expect(effort.edit.choices).toEqual(["low", "medium", "high", "none"]);
+    expect(effort.edit.choices).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
     expect(effort.edit.apply("high")).toEqual({ ok: true });
     expect(controller.overview().reasoningEffort).toBe("high");
+    expect(effort.edit.apply("xhigh")).toEqual({ ok: true });
+    expect(controller.overview().reasoningEffort).toBe("xhigh");
+    expect(effort.edit.apply("max")).toEqual({ ok: true });
+    expect(controller.overview().reasoningEffort).toBe("max");
     expect(effort.edit.apply("none")).toEqual({ ok: true });
     expect(controller.overview().reasoningEffort).toBeNull();
   });
@@ -499,7 +503,7 @@ describe("model wizard helpers", () => {
     expect(fresh).toEqual({
       id: "",
       displayName: "",
-      reasoningVariants: ["low", "medium", "high"],
+      reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"],
       reasoningEffort: "inherit",
       maxTokens: "",
       contextWindowTokens: "",
@@ -517,7 +521,7 @@ describe("model wizard helpers", () => {
     expect(existing).toEqual({
       id: "claude-sonnet",
       displayName: "Claude Sonnet",
-      reasoningVariants: ["low", "high"],
+      reasoningVariants: ["none", "low", "high"],
       reasoningEffort: "none",
       maxTokens: "4096",
       contextWindowTokens: "",
@@ -572,6 +576,20 @@ describe("model wizard helpers", () => {
         reasoningEffort: "inherit",
       }).ok,
     ).toBe(true);
+    expect(
+      validateModelStep("effort", {
+        ...base,
+        reasoningVariants: ["low"],
+        reasoningEffort: "none",
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateModelStep("effort", {
+        ...base,
+        reasoningVariants: ["none", "low", "xhigh", "max"],
+        reasoningEffort: "max",
+      }).ok,
+    ).toBe(true);
   });
 
   it("maps the draft to controller input and lists effort choices", () => {
@@ -579,7 +597,14 @@ describe("model wizard helpers", () => {
       ...initialModelDraft(),
       id: "  claude-sonnet  ",
       displayName: " Claude Sonnet ",
-      reasoningVariants: ["high", "low"] as ("low" | "medium" | "high")[],
+      reasoningVariants: ["high", "low"] as (
+        | "none"
+        | "low"
+        | "medium"
+        | "high"
+        | "xhigh"
+        | "max"
+      )[],
       reasoningEffort: "high" as const,
       maxTokens: "4096",
       contextWindowTokens: "200000",
@@ -596,15 +621,16 @@ describe("model wizard helpers", () => {
     });
     expect(buildModelInput({ ...initialModelDraft(), id: "m", reasoningEffort: "none" })).toEqual({
       id: "m",
-      reasoningVariants: ["low", "medium", "high"],
+      reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"],
       reasoningEffort: null,
     });
     expect(
       buildModelInput({ ...initialModelDraft(), id: "m", reasoningEffort: "inherit" }),
-    ).toEqual({ id: "m", reasoningVariants: ["low", "medium", "high"] });
+    ).toEqual({ id: "m", reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"] });
 
-    expect(effortChoices(["high", "low"])).toEqual(["inherit", "none", "low", "high"]);
-    expect(effortChoices([])).toEqual(["inherit", "none"]);
+    expect(effortChoices(["high", "low"])).toEqual(["inherit", "low", "high"]);
+    expect(effortChoices(["none", "xhigh", "max"])).toEqual(["inherit", "none", "xhigh", "max"]);
+    expect(effortChoices([])).toEqual(["inherit"]);
   });
 
   it("renders review rows with inherited defaults made explicit", () => {
@@ -620,7 +646,10 @@ describe("model wizard helpers", () => {
     );
     expect(rows).toContainEqual({ label: "Provider", value: "Anthropic" });
     expect(rows).toContainEqual({ label: "Display name", value: "(uses model id)" });
-    expect(rows).toContainEqual({ label: "Reasoning variants", value: "low, medium, high" });
+    expect(rows).toContainEqual({
+      label: "Reasoning variants",
+      value: "none, low, medium, high, xhigh, max",
+    });
     expect(rows).toContainEqual({ label: "Reasoning effort", value: "inherit (global default)" });
     expect(rows).toContainEqual({ label: "Max tokens", value: "inherit (8192)" });
     expect(rows).toContainEqual({ label: "Context window", value: "inherit (65536)" });

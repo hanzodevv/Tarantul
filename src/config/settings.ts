@@ -16,7 +16,9 @@ import {
   ModelConfigSchema,
   type ProviderConfig,
   REASONING_EFFORTS,
+  REASONING_VARIANTS,
   type ReasoningEffort,
+  type ReasoningVariant,
   getProviderName,
   resolveActiveModel,
 } from "./schema.js";
@@ -41,7 +43,7 @@ export interface SettingsOverview {
   maxTokens: number;
   contextWindowTokens: number;
   maxToolIterations: number;
-  reasoningEffort: "low" | "medium" | "high" | null;
+  reasoningEffort: ReasoningEffort | null;
   workspace: string;
 }
 
@@ -63,7 +65,7 @@ export interface ModelConfigInput {
   contextWindowTokens?: number;
   temperature?: number;
   reasoningEffort?: ReasoningEffort | null;
-  reasoningVariants?: ReasoningEffort[];
+  reasoningVariants?: ReasoningVariant[];
 }
 
 // ---------------------------------------------------------------------------
@@ -115,14 +117,14 @@ export class SettingsController {
     return models.find((m) => m.id === active.model) ?? models.find((m) => m.id === bare) ?? null;
   }
 
-  /** Reasoning levels available for `/effort`: the active model's variants, else all three. */
-  activeModelReasoningChoices(): ReasoningEffort[] {
+  /** Reasoning effort variants available for `/effort`: the active model's variants, else all. */
+  activeModelReasoningChoices(): ReasoningVariant[] {
     const entry = this.activeModelEntry();
     if (entry?.reasoningVariants !== undefined) {
       const variants = entry.reasoningVariants;
-      return REASONING_EFFORTS.filter((e) => variants.includes(e));
+      return REASONING_VARIANTS.filter((variant) => variants.includes(variant));
     }
-    return [...REASONING_EFFORTS];
+    return [...REASONING_VARIANTS];
   }
 
   providerList(): ProviderListEntry[] {
@@ -354,7 +356,7 @@ export class SettingsController {
     return { ok: true };
   }
 
-  setReasoningEffort(v: "low" | "medium" | "high" | null): SettingsResult {
+  setReasoningEffort(v: ReasoningEffort | null): SettingsResult {
     if (v !== null && !(REASONING_EFFORTS as readonly string[]).includes(v)) {
       return {
         ok: false,
@@ -380,16 +382,13 @@ export class SettingsController {
     }
     const entry = this.activeModelEntry();
     if (!entry) return this.setReasoningEffort(effort);
-    if (
-      effort !== null &&
-      entry.reasoningVariants !== undefined &&
-      !entry.reasoningVariants.includes(effort)
-    ) {
+    const variant = effort ?? "none";
+    if (entry.reasoningVariants !== undefined && !entry.reasoningVariants.includes(variant)) {
       const allowed =
-        entry.reasoningVariants.length > 0 ? entry.reasoningVariants.join(", ") : "none";
+        entry.reasoningVariants.length > 0 ? entry.reasoningVariants.join(", ") : "no variants";
       return {
         ok: false,
-        error: `Reasoning effort "${effort}" is not supported by this model (allowed: ${allowed}).`,
+        error: `Reasoning effort "${variant}" is not supported by this model (allowed: ${allowed}).`,
       };
     }
     entry.reasoningEffort = effort;
@@ -499,7 +498,7 @@ function buildModelCandidate(
   if (input.reasoningEffort !== undefined) candidate["reasoningEffort"] = input.reasoningEffort;
   const variants = input.reasoningVariants;
   if (variants !== undefined) {
-    candidate["reasoningVariants"] = REASONING_EFFORTS.filter((e) => variants.includes(e));
+    candidate["reasoningVariants"] = REASONING_VARIANTS.filter((v) => variants.includes(v));
   }
   return candidate;
 }
@@ -507,10 +506,11 @@ function buildModelCandidate(
 function validateModelCandidate(candidate: Record<string, unknown>): ModelCandidateResult {
   const effort = candidate["reasoningEffort"];
   const variants = candidate["reasoningVariants"];
-  if (typeof effort === "string" && Array.isArray(variants) && !variants.includes(effort)) {
+  const effortKey = effort === null ? "none" : typeof effort === "string" ? effort : null;
+  if (effortKey !== null && Array.isArray(variants) && !variants.includes(effortKey)) {
     return {
       ok: false,
-      error: `Reasoning effort "${effort}" is not one of the model's reasoning variants.`,
+      error: `Reasoning effort "${effortKey}" is not one of the model's reasoning variants.`,
     };
   }
   const parsed = ModelConfigSchema.safeParse(candidate);

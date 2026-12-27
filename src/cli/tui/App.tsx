@@ -8,7 +8,11 @@ import {
 } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReasoningEffort } from "../../config/schema.js";
+import {
+  REASONING_EFFORTS,
+  REASONING_VARIANTS,
+  type ReasoningEffort,
+} from "../../config/schema.js";
 import type { SettingsController } from "../../config/settings.js";
 import type { Session } from "../../session/manager.js";
 import type { SkillsLoader } from "../../skills/index.js";
@@ -457,10 +461,16 @@ export function App(props: TuiProps): ReactNode {
   const openEffortPicker = useCallback(async (): Promise<void> => {
     const controller = props.settings.controller;
     const current = controller.effectiveReasoningEffort();
-    const options: { label: string; value: ReasoningEffort | null }[] = [
-      { label: "none", value: null },
-      ...controller.activeModelReasoningChoices().map((level) => ({ label: level, value: level })),
-    ];
+    const options: { label: string; value: ReasoningEffort | null }[] = controller
+      .activeModelReasoningChoices()
+      .map((variant) => ({
+        label: variant,
+        value: variant === "none" ? null : variant,
+      }));
+    if (options.length === 0) {
+      alert("This model has no reasoning effort variants configured.", "error");
+      return;
+    }
     const currentIndex = options.findIndex((option) => option.value === current);
     const picked = await askModal(store, {
       title: "Reasoning effort",
@@ -476,7 +486,7 @@ export function App(props: TuiProps): ReactNode {
     const option = options[picked];
     if (!option) return;
     applyEffort(option.value);
-  }, [applyEffort, props.settings.controller, store]);
+  }, [alert, applyEffort, props.settings.controller, store]);
 
   /**
    * Execute one submitted line: slash commands stay out of the transcript and
@@ -495,10 +505,10 @@ export function App(props: TuiProps): ReactNode {
       const effortArg = /^\/effort\s+(\S+)\s*$/i.exec(text)?.[1]?.toLowerCase();
       if (effortArg !== undefined) {
         if (effortArg === "none" || effortArg === "off") applyEffort(null);
-        else if (effortArg === "low" || effortArg === "medium" || effortArg === "high") {
-          applyEffort(effortArg);
+        else if ((REASONING_EFFORTS as readonly string[]).includes(effortArg)) {
+          applyEffort(effortArg as ReasoningEffort);
         } else {
-          alert("Unknown reasoning effort. Use none, low, medium, or high.", "error");
+          alert(`Unknown reasoning effort. Use ${REASONING_VARIANTS.join(", ")}.`, "error");
         }
         return;
       }
