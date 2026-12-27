@@ -45,8 +45,9 @@ The header's right side shows the workspace while idle and the spinner +
 elapsed seconds + `ctrl+c to cancel` while a turn runs.
 
 The row under the composer box shows the active model (click opens the model
-picker) and `queued: N` while messages wait; with reasoning effort configured
-the model reads `claude-sonnet [medium]`.
+picker) and `queued: N` while messages wait; a configured display name replaces
+the model id, and with reasoning effort configured the model reads
+`claude-sonnet [medium]`.
 
 ## Files
 
@@ -68,8 +69,10 @@ the model reads `claude-sonnet [medium]`.
 | `src/cli/tui/glyphs.ts` | Unicode glyphs + ASCII fallback (`TARANTUL_ASCII`, `TERM=dumb`). |
 | `src/cli/tui/markdown.ts` | Markdown → blocks/spans (headings, lists, quotes, fences, inline). |
 | `src/cli/tui/diff.ts` | Line diff for the permission card (`write_file` / `edit_file`). |
-| `src/cli/tui/settings/registry.ts` | Declarative settings sections/fields over `SettingsController`. |
+| `src/cli/tui/settings/registry.ts` | Declarative settings sections/fields over `SettingsController` (incl. `provider:<name>` detail). |
+| `src/cli/tui/settings/model-wizard.ts` | Pure add/edit model draft, step validation, payload mapping and review rows. |
 | `src/cli/tui/views/settings.tsx` | Settings view: browse, inline edits, choice modals, validation errors. |
+| `src/cli/tui/views/model-wizard.tsx` | Full-screen step-by-step Add/Edit model wizard. |
 | `src/cli/tui/onboarding.ts` | Curated providers + lookups for the wizard. |
 | `src/cli/tui/views/onboard.tsx` | Onboarding view, standalone `OnboardingScreen`, `runOnboardingTui`. |
 | `src/cli/tui/components/*` | `frame` (header/status/start/too-small), `transcript` (items + live), `composer` (input + autocomplete), `modal`, `palette`, `permission`, `toasts`. |
@@ -142,14 +145,41 @@ composer) and drain when the turn ends. Settings sections: `↑↓`/`j`/`k`,
 ## Settings
 
 `settings/registry.ts` describes sections (`root`, `tools`, `generation`,
-`providers`, `api`, `agent`, `skills`, `usage`, `advanced`) as rows with a
-`display` and an optional edit: `toggle`, `text` (optionally `masked`),
-`number` (optionally `nullable`), `choice`, `action`, `back`, or `opens` a
-child section. The view applies edits through `SettingsController` so every
-change is schema-validated and persisted; a rejected value keeps the row in
-edit mode, turns the panel border to `error` and shows the reason under the
-field. The root Model row opens the provider → model picker (`Model:
-provider/id` preview under the modal).
+`providers`, `provider:<name>`, `api`, `agent`, `skills`, `usage`, `advanced`)
+as rows with a `display` and an optional edit: `toggle`, `text` (optionally
+`masked`), `number` (optionally `nullable`), `choice`, `action`, `back`, or
+`opens` a child section. The view applies edits through `SettingsController` so
+every change is schema-validated and persisted; a rejected value keeps the row
+in edit mode, turns the panel border to `error` and shows the reason under the
+field.
+
+**Providers.** Enter on a provider row opens `provider:<name>`: the masked API
+key field, one row per configured model (label = display name or id, right side
+= id/overrides or `inherit defaults`), `Add model…`, and `Back`. Enter on a
+model row opens the wizard prefilled to edit that entry.
+
+**Model.** The root Model row opens the settings model manager: a provider list
+(providers with models first, then all remaining registry providers, with model
+counts) followed by the provider's model list plus `Add model…` at the end.
+Selecting a model activates it (with the `Model: provider/id` preview under the
+modal); `Add model…` opens the wizard and after saving reopens the refreshed
+model list. The `/model` command and clicking the composer model name keep the
+quick switch picker (models only, no add option); model labels there use the
+display name with the technical id as the right-hand detail.
+
+**Model wizard.** Full-screen overlay (`views/model-wizard.tsx`) with its own
+header/status bar so the settings view keeps its section stack underneath. Steps:
+Model ID (required, unique per provider) → Display name (optional) → Reasoning
+variants (multi-select low/medium/high, space toggles) → Reasoning effort
+(`inherit` / `none` / supported variants) → Max tokens → Context window →
+Temperature (blank optional numbers inherit `agents.defaults`) → Review. Esc
+goes back a step (cancels at step 1); errors turn the border to `error` and are
+shown inline. Saving calls `SettingsController.addModel` / `updateModel`
+(`ModelConfig` fields `displayName`, `reasoningEffort`, `reasoningVariants`,
+plus the existing generation overrides); editing preserves unmanaged fields and
+renaming the active model updates `agents.defaults.model`. Display names are
+shown in the composer, start screen, `/status`, settings and model lists while
+API calls always use the model id.
 
 ## Permission prompt
 
@@ -190,10 +220,12 @@ does nothing, and Enter is ignored for the first 300 ms.
 - `tests/tui.test.ts` — theme, keymap, commands, formatters, markdown, store
   (queue, modal queue, permission, toasts, palette).
 - `tests/settings-registry.test.ts` — settings sections/fields/edits against a
-  real `SettingsController`, onboarding helpers.
-- `tests/settings.test.ts` — `SettingsController` + `maskKey`.
-- `bun run tui:fixture` (`FIXTURE_MODE=chat|onboard|perf`) for manual/visual
-  checks without a provider.
+  real `SettingsController`, provider detail, model wizard helpers, onboarding
+  helpers.
+- `tests/settings.test.ts` — `SettingsController` (incl. model add/update and
+  display names) + `maskKey`.
+- `bun run tui:fixture` (`FIXTURE_MODE=start|chat|onboard|perf`) for
+  manual/visual checks without a provider.
 
 ## Terminal safety and gotchas
 
