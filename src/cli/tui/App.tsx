@@ -119,6 +119,7 @@ export function App(props: TuiProps): ReactNode {
   // Read from the controller on every render so switching models or editing
   // the reasoning effort in settings updates the label as soon as chat shows.
   const reasoningEffort = props.settings.controller.effectiveReasoningEffort();
+  const modelDisplayName = props.settings.controller.activeModelDisplayName();
   const textareaRef = useRef<TextareaRenderable | null>(null);
   const scrollRef = useRef<ScrollBoxRenderable | null>(null);
   const quittingRef = useRef(false);
@@ -314,7 +315,13 @@ export function App(props: TuiProps): ReactNode {
     setModelPicker({ provider: provider.name, ids: models.map((m) => m.id) });
     const modelIndex = await askModal(store, {
       title: `Select model — ${provider.label}`,
-      options: models.map((m) => ({ label: m.id + (m.current ? "  (current)" : "") })),
+      options: models.map((m) => {
+        const name = m.displayName?.trim() || m.id;
+        return {
+          label: name + (m.current ? "  (current)" : ""),
+          ...(m.displayName ? { detail: m.id } : {}),
+        };
+      }),
       escResolvesTo: null,
       accent: "info",
       hint: "↑↓ select · enter switch · esc cancel",
@@ -793,6 +800,7 @@ export function App(props: TuiProps): ReactNode {
             textareaRef={textareaRef}
             model={state.model}
             reasoningEffort={reasoningEffort}
+            displayName={modelDisplayName}
             focused
             onSubmit={submitDraft}
             onDraft={handleDraft}
@@ -812,6 +820,7 @@ export function App(props: TuiProps): ReactNode {
             version={props.version}
             model={state.model}
             reasoningEffort={reasoningEffort}
+            displayName={modelDisplayName}
             rows={height}
           />
         ) : (
@@ -884,6 +893,7 @@ export function App(props: TuiProps): ReactNode {
           textareaRef={textareaRef}
           model={state.model}
           reasoningEffort={reasoningEffort}
+          displayName={modelDisplayName}
           focused
           onSubmit={submitDraft}
           onDraft={handleDraft}

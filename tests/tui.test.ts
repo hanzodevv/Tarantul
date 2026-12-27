@@ -172,6 +172,15 @@ describe("format", () => {
     expect(modelLabel("anthropic/claude-sonnet")).toBe("claude-sonnet");
   });
 
+  it("prefers a display name over the short model id", () => {
+    expect(modelLabel("anthropic/claude-sonnet", "medium", "Claude Sonnet")).toBe(
+      "Claude Sonnet [medium]",
+    );
+    expect(modelLabel("anthropic/claude-sonnet", null, "Claude Sonnet")).toBe("Claude Sonnet");
+    expect(modelLabel("anthropic/claude-sonnet", "low", "   ")).toBe("claude-sonnet [low]");
+    expect(modelLabel("anthropic/claude-sonnet", null, null)).toBe("claude-sonnet");
+  });
+
   it("formats uptime", () => {
     expect(formatUptime(0)).toBe("0s");
     expect(formatUptime(12_000)).toBe("12s");
@@ -217,6 +226,17 @@ describe("format", () => {
         sessionMessages: 8,
       })[1],
     ).toBe("Model: claude-sonnet [high]");
+    expect(
+      statusLines({
+        version: "0.0.1",
+        model: "anthropic/claude-sonnet",
+        reasoningEffort: "medium",
+        displayName: "Claude Sonnet",
+        uptimeMs: 252_000,
+        contextWindow: "default",
+        sessionMessages: 8,
+      })[1],
+    ).toBe("Model: Claude Sonnet [medium]");
   });
 
   it("builds the /usage block aligned like status-usage.png", () => {

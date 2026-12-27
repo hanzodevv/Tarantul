@@ -115,11 +115,13 @@ export function StartView({
   version,
   model,
   reasoningEffort = null,
+  displayName = null,
   rows,
 }: {
   version: string;
   model: string;
   reasoningEffort?: string | null;
+  displayName?: string | null;
   rows: number;
 }) {
   const showLogo = rows >= 30;
@@ -143,7 +145,7 @@ export function StartView({
         <span fg={palette.primary} attributes={palette.bold}>
           {`v${version}`}
         </span>
-        <span fg={palette.muted}>{` · ${modelLabel(model, reasoningEffort)}`}</span>
+        <span fg={palette.muted}>{` · ${modelLabel(model, reasoningEffort, displayName)}`}</span>
       </text>
       <box height={1} />
       <text fg={palette.muted}>memory that sticks: /help, /sessions, /model</text>

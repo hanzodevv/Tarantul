@@ -5,6 +5,8 @@ export interface StatusInfo {
   model: string;
   /** Effective reasoning effort for the active model, when set. */
   reasoningEffort?: "low" | "medium" | "high" | null;
+  /** Display name of the active model, when configured. */
+  displayName?: string | null;
   uptimeMs: number;
   /** `default`, or a formatted token count when the model overrides it. */
   contextWindow: string;
@@ -40,6 +42,8 @@ export interface ProviderChoice {
 /** One row of the "Select model" overlay. */
 export interface ModelChoice {
   id: string;
+  /** Human-friendly name configured for the model, when present. */
+  displayName?: string | null;
   current: boolean;
 }
 

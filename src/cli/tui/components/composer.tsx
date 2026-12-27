@@ -19,6 +19,8 @@ export interface ComposerProps {
   model: string;
   /** Effective reasoning effort for the active model; shown as `model [effort]`. */
   reasoningEffort?: string | null;
+  /** Display name of the active model; falls back to the short model id. */
+  displayName?: string | null;
   focused: boolean;
   /** Enter submitted the draft (Ctrl+J inserts a newline). */
   onSubmit: () => void;
@@ -42,6 +44,7 @@ export function Composer({
   textareaRef,
   model,
   reasoningEffort = null,
+  displayName = null,
   focused,
   onSubmit,
   onDraft,
@@ -108,7 +111,7 @@ export function Composer({
       >
         {queued > 0 ? <text fg={palette.secondary}>{`queued: ${queued}`}</text> : null}
         <text fg={palette.muted} onMouseDown={() => onModelClick?.()}>
-          {modelLabel(model, reasoningEffort)}
+          {modelLabel(model, reasoningEffort, displayName)}
         </text>
       </box>
     </box>

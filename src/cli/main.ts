@@ -901,10 +901,14 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     const activeModelId = cfg.agents.defaults.model.includes("/")
       ? cfg.agents.defaults.model.split("/").slice(1).join("/")
       : cfg.agents.defaults.model;
-    return settings.providerModels(providerName).map((id) => ({
-      id,
-      current: providerName === active.provider && id === activeModelId,
-    }));
+    return settings.providerModels(providerName).map((id) => {
+      const displayName = settings.modelDisplayName(providerName, id);
+      return {
+        id,
+        ...(displayName ? { displayName } : {}),
+        current: providerName === active.provider && id === activeModelId,
+      };
+    });
   }
 
   // Dispatch one submitted chat line: unknown slash commands go through the
@@ -993,6 +997,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
           version: VERSION,
           model: modelId,
           reasoningEffort: active.reasoningEffort,
+          displayName: settings.activeModelDisplayName(),
           uptimeMs: Date.now() - startedAt,
           contextWindow:
             override?.contextWindowTokens !== undefined

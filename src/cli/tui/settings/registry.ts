@@ -2,7 +2,7 @@ import { formatUsageSummary, getSessionUsage } from "../../../agent/usage.js";
 import { type SettingsController, type SettingsResult, maskKey } from "../../../config/settings.js";
 import type { Session } from "../../../session/manager.js";
 import type { SkillsLoader } from "../../../skills/index.js";
-import { shortModel } from "../format.js";
+import { modelLabel } from "../format.js";
 
 /**
  * Declarative settings sections over {@link SettingsController}.
@@ -223,7 +223,7 @@ function rootSection(env: SettingsEnv): SettingsSection {
       {
         id: "model",
         label: "Model",
-        display: shortModel(o.model),
+        display: modelLabel(o.model, c.effectiveReasoningEffort(), c.activeModelDisplayName()),
         edit: { kind: "action", run: () => env.pickModel() },
       },
       {
