@@ -159,6 +159,23 @@ describe("ModelConfigSchema + provider models", () => {
         .reasoningEffort,
     ).toBe("max");
   });
+
+  it("parses input modalities and rejects unknown ones", () => {
+    const cfg = ConfigSchema.parse({
+      providers: {
+        openai: {
+          apiKey: "k",
+          models: [{ id: "gpt-vision", modalities: ["image", "video"] }],
+        },
+      },
+    });
+    expect(cfg.providers.openai.models[0]?.modalities).toEqual(["image", "video"]);
+    expect(
+      ConfigSchema.safeParse({
+        providers: { openai: { models: [{ id: "m", modalities: ["text", "hologram"] }] } },
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe("findModelConfig", () => {
@@ -199,6 +216,17 @@ describe("resolveActiveModel", () => {
     expect(r.contextWindowTokens).toBe(65536); // global fallback (omitted per-model)
     expect(r.provider).toBe("anthropic");
     expect(r.model).toBe("claude-opus-4-8");
+    expect(r.modalities).toEqual(["text"]); // omitted = text only
+  });
+
+  it("normalizes per-model modalities and always keeps text enabled", () => {
+    const cfg = ConfigSchema.parse({
+      agents: { defaults: { provider: "openai", model: "gpt-vision" } },
+      providers: {
+        openai: { apiKey: "k", models: [{ id: "gpt-vision", modalities: ["audio", "image"] }] },
+      },
+    });
+    expect(resolveActiveModel(cfg).modalities).toEqual(["text", "image", "audio"]);
   });
 
   it("honors an explicit null per-model reasoningEffort over a global value", () => {

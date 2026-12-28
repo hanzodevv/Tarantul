@@ -1,7 +1,9 @@
 import {
+  type Modality,
   type ModelConfig,
   REASONING_VARIANTS,
   type ReasoningVariant,
+  normalizeModalities,
 } from "../../../config/schema.js";
 import type { ModelConfigInput } from "../../../config/settings.js";
 
@@ -13,6 +15,7 @@ import type { ModelConfigInput } from "../../../config/settings.js";
 export const MODEL_WIZARD_STEPS = [
   "id",
   "displayName",
+  "modalities",
   "variants",
   "effort",
   "maxTokens",
@@ -28,6 +31,7 @@ export type EffortChoice = "inherit" | ReasoningVariant;
 export interface ModelWizardDraft {
   id: string;
   displayName: string;
+  modalities: Modality[];
   reasoningVariants: ReasoningVariant[];
   reasoningEffort: EffortChoice;
   maxTokens: string;
@@ -71,6 +75,7 @@ export function initialModelDraft(existing?: ModelConfig | null): ModelWizardDra
   return {
     id: existing?.id ?? "",
     displayName: existing?.displayName ?? "",
+    modalities: normalizeModalities(existing?.modalities),
     reasoningVariants: variants,
     reasoningEffort: effort,
     maxTokens: existing?.maxTokens !== undefined ? String(existing.maxTokens) : "",
@@ -106,6 +111,11 @@ export function validateModelStep(
       }
       return { ok: true };
     }
+    case "modalities":
+      if (!draft.modalities.includes("text")) {
+        return { ok: false, error: "Text modality cannot be disabled." };
+      }
+      return { ok: true };
     case "effort": {
       const effort = draft.reasoningEffort;
       if (effort !== "inherit" && !draft.reasoningVariants.includes(effort)) {
@@ -135,6 +145,7 @@ export function validateModelStep(
 export function buildModelInput(draft: ModelWizardDraft): ModelConfigInput {
   const input: ModelConfigInput = {
     id: draft.id.trim(),
+    modalities: normalizeModalities(draft.modalities),
     reasoningVariants: REASONING_VARIANTS.filter((variant) =>
       draft.reasoningVariants.includes(variant),
     ),
@@ -171,6 +182,7 @@ export function modelReviewRows(
     { label: "Provider", value: providerLabel },
     { label: "Model ID", value: draft.id.trim() },
     { label: "Display name", value: draft.displayName.trim() || "(uses model id)" },
+    { label: "Modalities", value: normalizeModalities(draft.modalities).join(", ") },
     { label: "Reasoning variants", value: variantText },
     { label: "Reasoning effort", value: effortText },
     {

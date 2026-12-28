@@ -3,6 +3,7 @@ import {
   type ModelConfig,
   REASONING_VARIANTS,
   type ReasoningEffort,
+  normalizeModalities,
 } from "../../../config/schema.js";
 import { type SettingsController, type SettingsResult, maskKey } from "../../../config/settings.js";
 import type { Session } from "../../../session/manager.js";
@@ -440,6 +441,9 @@ function modelDisplaySummary(model: ModelConfig): string {
     parts.push(
       `variants ${model.reasoningVariants.length > 0 ? model.reasoningVariants.join("/") : "none"}`,
     );
+  }
+  if (model.modalities !== undefined) {
+    parts.push(`modalities ${normalizeModalities(model.modalities).join("/")}`);
   }
   return parts.length > 0 ? parts.join(" · ") : "inherit defaults";
 }

@@ -3,7 +3,12 @@
 import type { InputRenderable, KeyEvent } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useRef, useState } from "react";
-import { type ModelConfig, REASONING_VARIANTS } from "../../../config/schema.js";
+import {
+  MODALITIES,
+  type ModelConfig,
+  REASONING_VARIANTS,
+  normalizeModalities,
+} from "../../../config/schema.js";
 import type { ModelConfigInput, SettingsController } from "../../../config/settings.js";
 import { displayWidth } from "../../render.js";
 import { Header, StatusBar } from "../components/frame.js";
@@ -38,6 +43,7 @@ export interface ModelWizardProps {
 const STEP_TITLES: Record<ModelWizardStepId, string> = {
   id: "Model ID",
   displayName: "Display name",
+  modalities: "Multimodality",
   variants: "Reasoning variants",
   effort: "Reasoning effort",
   maxTokens: "Max tokens",
@@ -103,6 +109,8 @@ function stepPrompt(
       return "Unique model id used in API calls (required):";
     case "displayName":
       return "Name shown in the UI (blank uses the model id):";
+    case "modalities":
+      return "Select input modalities (space toggles; text is always enabled):";
     case "variants":
       return "Select the reasoning variants this model supports (space toggles):";
     case "effort":
@@ -225,6 +233,19 @@ export function ModelWizard({
     });
   };
 
+  const toggleModalityAt = (index: number): void => {
+    const modality = MODALITIES[index];
+    if (!modality || modality === "text") return;
+    setError(null);
+    setDraft((prev) => {
+      const selected = prev.modalities.includes(modality);
+      const raw = selected
+        ? prev.modalities.filter((m) => m !== modality)
+        : [...prev.modalities, modality];
+      return { ...prev, modalities: normalizeModalities(raw) };
+    });
+  };
+
   const chooseEffort = (index: number): void => {
     const choices = effortChoices(draft.reasoningVariants);
     const choice = choices[index];
@@ -236,6 +257,35 @@ export function ModelWizard({
   };
 
   useKeyboard((key: KeyEvent) => {
+    if (currentStep === "modalities") {
+      const count = MODALITIES.length;
+      if (key.name === "up" || (key.name === "k" && !key.ctrl && !key.meta)) {
+        setListIndex((i) => (i - 1 + count) % count);
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "down" || (key.name === "j" && !key.ctrl && !key.meta)) {
+        setListIndex((i) => (i + 1) % count);
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "space" || key.sequence === " ") {
+        toggleModalityAt(listIndex);
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "return" || key.name === "kpenter") {
+        next();
+        key.preventDefault();
+        return;
+      }
+      if (key.name === "escape") {
+        back();
+        key.preventDefault();
+      }
+      return;
+    }
+
     if (currentStep === "variants") {
       if (key.name === "up" || (key.name === "k" && !key.ctrl && !key.meta)) {
         setListIndex((i) => (i - 1 + REASONING_VARIANTS.length) % REASONING_VARIANTS.length);
@@ -357,6 +407,35 @@ export function ModelWizard({
               />
             </box>
           ) : null}
+
+          {currentStep === "modalities"
+            ? MODALITIES.map((modality, i) => {
+                const selected = i === listIndex;
+                const checked = draft.modalities.includes(modality);
+                const locked = modality === "text";
+                return (
+                  <box
+                    key={modality}
+                    height={1}
+                    flexDirection="row"
+                    backgroundColor={
+                      selected && !palette.monochrome ? palette.primary : palette.surface
+                    }
+                    onMouseDown={() => {
+                      if (i !== listIndex) setListIndex(i);
+                      else toggleModalityAt(i);
+                    }}
+                  >
+                    <text
+                      fg={selected ? palette.onPrimary : palette.onSurface}
+                      attributes={selected && palette.monochrome ? palette.inverse : 0}
+                    >
+                      {`${selected ? `${glyphs.prompt} ` : "  "}${checked ? "[x]" : "[ ]"} ${modality}${locked ? " (default)" : ""}`}
+                    </text>
+                  </box>
+                );
+              })
+            : null}
 
           {currentStep === "variants"
             ? REASONING_VARIANTS.map((effort, i) => {

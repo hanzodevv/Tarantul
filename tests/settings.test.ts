@@ -332,6 +332,7 @@ describe("SettingsController — model entries", () => {
       temperature: 0.4,
       reasoningEffort: "high",
       reasoningVariants: ["high", "low", "high"],
+      modalities: ["audio", "image", "audio"],
     });
     expect(result).toEqual({ ok: true });
     const entry = cfg.providers.anthropic.models[0];
@@ -342,10 +343,12 @@ describe("SettingsController — model entries", () => {
     expect(entry?.temperature).toBe(0.4);
     expect(entry?.reasoningEffort).toBe("high");
     expect(entry?.reasoningVariants).toEqual(["low", "high"]);
+    expect(entry?.modalities).toEqual(["text", "image", "audio"]);
 
     const reloaded = loadConfig(configPath);
     expect(reloaded.providers.anthropic.models[0]?.displayName).toBe("Claude Sonnet");
     expect(reloaded.providers.anthropic.models[0]?.reasoningVariants).toEqual(["low", "high"]);
+    expect(reloaded.providers.anthropic.models[0]?.modalities).toEqual(["text", "image", "audio"]);
   });
 
   it("addModel rejects duplicates, unknown providers, empty ids and invalid fields", () => {
@@ -381,6 +384,7 @@ describe("SettingsController — model entries", () => {
               maxToolIterations: 42,
               reasoningEffort: "low",
               reasoningVariants: ["low", "medium"],
+              modalities: ["text", "image"],
             },
           ],
         },
@@ -393,6 +397,7 @@ describe("SettingsController — model entries", () => {
       displayName: "",
       reasoningEffort: null,
       reasoningVariants: ["high", "none"],
+      modalities: ["video"],
     });
     expect(result).toEqual({ ok: true });
     const entry = cfg.providers.anthropic.models[0];
@@ -402,6 +407,7 @@ describe("SettingsController — model entries", () => {
     expect(entry?.maxTokens).toBeUndefined();
     expect(entry?.reasoningEffort).toBeNull();
     expect(entry?.reasoningVariants).toEqual(["none", "high"]);
+    expect(entry?.modalities).toEqual(["text", "video"]);
   });
 
   it("rejects an effort (including none) outside the model's variants", () => {

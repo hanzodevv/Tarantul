@@ -48,6 +48,17 @@ export type ReasoningVariant = (typeof REASONING_VARIANTS)[number];
 export const ReasoningEffortSchema = z.enum(REASONING_EFFORTS);
 export const ReasoningVariantSchema = z.enum(REASONING_VARIANTS);
 
+/** Input modalities a model can accept. `text` is always enabled. */
+export const MODALITIES = ["text", "image", "video", "audio"] as const;
+export type Modality = (typeof MODALITIES)[number];
+export const ModalitySchema = z.enum(MODALITIES);
+
+/** Canonical modality list: always includes text, input order ignored. */
+export function normalizeModalities(values: readonly Modality[] | undefined): Modality[] {
+  const selected = values ?? [];
+  return MODALITIES.filter((modality) => modality === "text" || selected.includes(modality));
+}
+
 export const AgentDefaultsSchema = withAliases(
   z.object({
     workspace: z.string().default("~/.tarantul/workspace"),
@@ -97,6 +108,8 @@ export const ModelConfigSchema = withAliases(
     reasoningEffort: ReasoningEffortSchema.nullable().optional(),
     /** Reasoning effort variants this model supports (omitted = all six, including none). */
     reasoningVariants: z.array(ReasoningVariantSchema).optional(),
+    /** Input modalities this model accepts (omitted = text only). Text is always enabled. */
+    modalities: z.array(ModalitySchema).optional(),
   }),
 );
 
@@ -425,6 +438,7 @@ export interface EffectiveModelParams {
   maxToolResultChars: number;
   providerRetryMode: "standard" | "persistent";
   reasoningEffort: ReasoningEffort | null;
+  modalities: Modality[];
 }
 
 /** Bare model id with any leading `provider/` prefix stripped. */
@@ -485,5 +499,6 @@ export function resolveActiveModel(config: Config): EffectiveModelParams {
     maxToolResultChars: coalesce(ov("maxToolResultChars"), d.maxToolResultChars),
     providerRetryMode: coalesce(ov("providerRetryMode"), d.providerRetryMode),
     reasoningEffort: coalesce(ov("reasoningEffort"), d.reasoningEffort),
+    modalities: normalizeModalities(ov("modalities")),
   };
 }

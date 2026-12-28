@@ -12,6 +12,7 @@ import { saveConfig } from "./loader.js";
 import {
   type Config,
   ConfigSchema,
+  type Modality,
   type ModelConfig,
   ModelConfigSchema,
   type ProviderConfig,
@@ -20,6 +21,7 @@ import {
   type ReasoningEffort,
   type ReasoningVariant,
   getProviderName,
+  normalizeModalities,
   resolveActiveModel,
 } from "./schema.js";
 
@@ -66,6 +68,7 @@ export interface ModelConfigInput {
   temperature?: number;
   reasoningEffort?: ReasoningEffort | null;
   reasoningVariants?: ReasoningVariant[];
+  modalities?: Modality[];
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +170,7 @@ export class SettingsController {
     return (providers[spec.name]?.models ?? []).map((m) => ({
       ...m,
       ...(m.reasoningVariants ? { reasoningVariants: [...m.reasoningVariants] } : {}),
+      ...(m.modalities ? { modalities: [...m.modalities] } : {}),
     }));
   }
 
@@ -499,6 +503,9 @@ function buildModelCandidate(
   const variants = input.reasoningVariants;
   if (variants !== undefined) {
     candidate["reasoningVariants"] = REASONING_VARIANTS.filter((v) => variants.includes(v));
+  }
+  if (input.modalities !== undefined) {
+    candidate["modalities"] = normalizeModalities(input.modalities);
   }
   return candidate;
 }

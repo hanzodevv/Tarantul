@@ -190,17 +190,20 @@ display name with the technical id as the right-hand detail.
 
 **Model wizard.** Full-screen overlay (`views/model-wizard.tsx`) with its own
 header/status bar so the settings view keeps its section stack underneath. Steps:
-Model ID (required, unique per provider) → Display name (optional) → Reasoning
-variants (multi-select none/low/medium/high/xhigh/max, space toggles) → Reasoning effort
+Model ID (required, unique per provider) → Display name (optional) →
+Multimodality (`text` locked on by default, `image` / `video` / `audio`
+toggled with space) → Reasoning variants (multi-select
+none/low/medium/high/xhigh/max, space toggles) → Reasoning effort
 (`inherit` / `none` / supported variants) → Max tokens → Context window →
 Temperature (blank optional numbers inherit `agents.defaults`) → Review. Esc
 goes back a step (cancels at step 1); errors turn the border to `error` and are
 shown inline. Saving calls `SettingsController.addModel` / `updateModel`
-(`ModelConfig` fields `displayName`, `reasoningEffort`, `reasoningVariants`,
-plus the existing generation overrides); editing preserves unmanaged fields and
-renaming the active model updates `agents.defaults.model`. Display names are
-shown in the composer, start screen, `/status`, settings and model lists while
-API calls always use the model id.
+(`ModelConfig` fields `displayName`, `modalities`, `reasoningEffort`,
+`reasoningVariants`, plus the existing generation overrides); editing preserves
+unmanaged fields and renaming the active model updates `agents.defaults.model`.
+`modalities` is always normalized to include `text` (the UI cannot disable it);
+omitted means text only. Display names are shown in the composer, start screen,
+`/status`, settings and model lists while API calls always use the model id.
 
 ## Permission prompt
 

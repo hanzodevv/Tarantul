@@ -402,13 +402,14 @@ describe("settings registry — providers, skills, usage, advanced", () => {
       temperature: 0.4,
       reasoningEffort: "high",
       reasoningVariants: ["low", "high"],
+      modalities: ["audio", "image"],
     });
     expect(added).toEqual({ ok: true });
     const detail = buildSection("provider:anthropic", env);
     const haiku = field(detail.fields, "model.claude-haiku");
     expect(haiku.label).toBe("Claude Haiku");
     expect(haiku.display).toBe(
-      "claude-haiku · max 4096 · ctx 200000 · t 0.4 · effort high · variants low/high",
+      "claude-haiku · max 4096 · ctx 200000 · t 0.4 · effort high · variants low/high · modalities text/image/audio",
     );
 
     const openai = buildSection("provider:openai", env);
@@ -492,6 +493,7 @@ describe("model wizard helpers", () => {
     expect([...MODEL_WIZARD_STEPS]).toEqual([
       "id",
       "displayName",
+      "modalities",
       "variants",
       "effort",
       "maxTokens",
@@ -503,6 +505,7 @@ describe("model wizard helpers", () => {
     expect(fresh).toEqual({
       id: "",
       displayName: "",
+      modalities: ["text"],
       reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"],
       reasoningEffort: "inherit",
       maxTokens: "",
@@ -517,10 +520,12 @@ describe("model wizard helpers", () => {
       temperature: 0.4,
       reasoningEffort: null,
       reasoningVariants: ["high", "low", "high"],
+      modalities: ["image", "text", "image"],
     });
     expect(existing).toEqual({
       id: "claude-sonnet",
       displayName: "Claude Sonnet",
+      modalities: ["text", "image"],
       reasoningVariants: ["none", "low", "high"],
       reasoningEffort: "none",
       maxTokens: "4096",
@@ -562,6 +567,15 @@ describe("model wizard helpers", () => {
     expect(validateModelStep("temperature", { ...base, temperature: "-0.1" }).ok).toBe(false);
     expect(validateModelStep("temperature", { ...base, temperature: "warm" }).ok).toBe(false);
 
+    expect(validateModelStep("modalities", base).ok).toBe(true);
+    expect(
+      validateModelStep("modalities", { ...base, modalities: ["text", "image", "video"] }).ok,
+    ).toBe(true);
+    expect(validateModelStep("modalities", { ...base, modalities: ["image"] })).toEqual({
+      ok: false,
+      error: "Text modality cannot be disabled.",
+    });
+
     expect(
       validateModelStep("effort", {
         ...base,
@@ -597,6 +611,7 @@ describe("model wizard helpers", () => {
       ...initialModelDraft(),
       id: "  claude-sonnet  ",
       displayName: " Claude Sonnet ",
+      modalities: ["video", "text", "image"] as ("text" | "image" | "video" | "audio")[],
       reasoningVariants: ["high", "low"] as (
         | "none"
         | "low"
@@ -613,6 +628,7 @@ describe("model wizard helpers", () => {
     expect(buildModelInput(draft)).toEqual({
       id: "claude-sonnet",
       displayName: "Claude Sonnet",
+      modalities: ["text", "image", "video"],
       reasoningVariants: ["low", "high"],
       reasoningEffort: "high",
       maxTokens: 4096,
@@ -621,12 +637,20 @@ describe("model wizard helpers", () => {
     });
     expect(buildModelInput({ ...initialModelDraft(), id: "m", reasoningEffort: "none" })).toEqual({
       id: "m",
+      modalities: ["text"],
       reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"],
       reasoningEffort: null,
     });
     expect(
       buildModelInput({ ...initialModelDraft(), id: "m", reasoningEffort: "inherit" }),
-    ).toEqual({ id: "m", reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"] });
+    ).toEqual({
+      id: "m",
+      modalities: ["text"],
+      reasoningVariants: ["none", "low", "medium", "high", "xhigh", "max"],
+    });
+    expect(
+      buildModelInput({ ...initialModelDraft(), id: "m", modalities: ["image"] }),
+    ).toMatchObject({ modalities: ["text", "image"] });
 
     expect(effortChoices(["high", "low"])).toEqual(["inherit", "low", "high"]);
     expect(effortChoices(["none", "xhigh", "max"])).toEqual(["inherit", "none", "xhigh", "max"]);
@@ -646,6 +670,7 @@ describe("model wizard helpers", () => {
     );
     expect(rows).toContainEqual({ label: "Provider", value: "Anthropic" });
     expect(rows).toContainEqual({ label: "Display name", value: "(uses model id)" });
+    expect(rows).toContainEqual({ label: "Modalities", value: "text" });
     expect(rows).toContainEqual({
       label: "Reasoning variants",
       value: "none, low, medium, high, xhigh, max",
