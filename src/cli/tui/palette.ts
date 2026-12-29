@@ -25,6 +25,7 @@ export const PALETTE_ITEMS: readonly PaletteItem[] = [
   { id: "usage", title: "Show usage", shortcut: "/usage", command: "/usage" },
   { id: "stop", title: "Stop task", shortcut: "/stop", command: "/stop" },
   { id: "help", title: "Show help", shortcut: "/help", command: "/help" },
+  { id: "exit", title: "Exit", shortcut: "/exit", command: "/exit" },
 ];
 
 /**

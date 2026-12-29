@@ -64,6 +64,7 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/actions.ts` | `TuiActions`: the imperative surface `main.ts` hands to the TUI. |
 | `src/cli/tui/App.tsx` | Frame, views, keymap, overlays, composer wiring, queue drain, model picker flow, leave flow. |
 | `src/cli/tui/commands.ts` | Single command registry (help, autocomplete, palette, submit). |
+| `src/cli/tui/leave-flow.ts` | Summarize-on-leave prompt options (`Yes` / `No` / `Never summarize this session`) and decision mapping. |
 | `src/cli/tui/palette.ts` | Palette items + fuzzy filter. |
 | `src/cli/tui/keymap.ts` | Context hint rows, `fitHints`, timings. |
 | `src/cli/tui/model-picker.ts` | Pure grouped `/model` list builder (provider headers + model rows, current selection). |
@@ -102,9 +103,15 @@ selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue
 - `main.ts` owns turns (`runTurnTui`), persistence, memory consolidation,
   session switching/deletion and provider rebuilds (`SettingsController`
   hooks); the TUI owns every screen and prompt.
-- The leaving flow (summarize-on-leave) is TUI-driven: `hasPendingSummary()` →
-  summarize modal → `summarizeSession()` / `skipSummary()` → `newSession()` /
-  `switchSession(key)` / exit.
+- The leaving flow (summarize-on-leave) is TUI-driven and only runs on `/exit`
+  and session switches (`/sessions` / `Ctrl+O`): `hasPendingSummary()` →
+  summarize modal (`Yes` / `No` / `Never summarize this session`, Esc = No) →
+  `summarizeSession()` / `skipSummary()` / `neverSummarizeSession()` →
+  `switchSession(key)` or exit. `/new` silently runs `skipSummary()` (fallback
+  title + save) without prompting, and double Ctrl+C quits without the prompt.
+  `Never summarize this session` persists `metadata.neverSummarize = true` on
+  the session, so `hasPendingSummary()` stays false for it across future
+  switches/exits and app restarts.
 - On teardown `store.dispose()` answers a pending permission with `no` and a
   pending modal with `null` so a tool call or selector can never hang.
 
@@ -123,11 +130,12 @@ selectors          ─▶ askModal(store, spec)        ─▶ store.modal (queue
 ## Commands, keys, palette
 
 `commands.ts` is the single registry (`/new`, `/sessions`, `/delete`, `/model`,
-`/effort`, `/status`, `/usage`, `/settings`, `/stop`, `/help`); autocomplete,
-`/help`, submit and the palette all read from it. Every command is `local`
-(answered by the TUI through `TuiActions`); non-command input goes to
+`/effort`, `/status`, `/usage`, `/settings`, `/stop`, `/exit`, `/help`);
+autocomplete, `/help`, submit and the palette all read from it. Every command is
+`local` (answered by the TUI through `TuiActions`); non-command input goes to
 `actions.submit`, which runs the router for unknown slashes and otherwise
-starts a chat turn.
+starts a chat turn. `/exit` (alias `/quit`) runs the summarize-on-leave prompt
+when the current session has pending turns and then quits.
 
 `/effort` sets reasoning effort for the active model: bare `/effort` opens a
 picker with the model's allowed effort variants (`reasoningVariants`: `none`,
@@ -156,7 +164,8 @@ commands stay in input history for recall.
 | `Ctrl+,` | settings view |
 | `Ctrl+X` | drop the last queued message |
 | `Esc` | close top layer (modal → popup → toast), then stop the response |
-| `Ctrl+C` | stop the turn; twice within 1.5 s quits; in a modal resolves+quits |
+| `Ctrl+C` | stop the turn; twice within 1.5 s quits without the summarize prompt; in a modal resolves+quits |
+| `/exit` | summarize-on-leave prompt (if pending) then quit |
 | `PgUp` / `PgDn` / `End` | scroll transcript / follow again |
 | `↑` / `↓` | history when the cursor is on the first/last draft line |
 

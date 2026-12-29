@@ -773,7 +773,9 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   }
 
   function hasPendingSummary(): boolean {
-    return hasSummaryContent(sessions.getOrCreate(currentSessionId));
+    const session = sessions.getOrCreate(currentSessionId);
+    if (session.metadata["neverSummarize"] === true) return false;
+    return hasSummaryContent(session);
   }
 
   /** Fallback title + save, once the leave decision was made. */
@@ -820,6 +822,13 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   async function skipSummary(): Promise<void> {
     const session = sessions.getOrCreate(currentSessionId);
     if (!hasSummaryContent(session)) return;
+    await finishLeave(session);
+  }
+
+  /** Persist the session-level opt-out: never prompt to summarize this session again. */
+  async function neverSummarizeSession(): Promise<void> {
+    const session = sessions.getOrCreate(currentSessionId);
+    session.metadata["neverSummarize"] = true;
     await finishLeave(session);
   }
 
@@ -1017,6 +1026,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
           else bridge.emitEvent({ t: "busy", value: true, label });
         }),
       skipSummary: () => skipSummary(),
+      neverSummarizeSession: () => neverSummarizeSession(),
       newSession: () => doNewSession(bridge),
       listSessions: () => sessionChoices(),
       switchSession: (key) => doSwitchSession(bridge, key),

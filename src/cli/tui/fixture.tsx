@@ -171,6 +171,7 @@ async function main(): Promise<void> {
   const mode = process.env["FIXTURE_MODE"] ?? "start";
   let busy = false;
   let pendingSummary = false;
+  let neverSummarize = false;
   let currentKey = "cli:demo-1";
   let currentProvider = "anthropic";
   let currentModel = "claude-sonnet";
@@ -332,7 +333,7 @@ async function main(): Promise<void> {
       completionTokens: 1_206,
       totalTokens: 13_686,
     }),
-    hasPendingSummary: () => pendingSummary,
+    hasPendingSummary: () => pendingSummary && !neverSummarize,
     summarizeSession: async () => {
       bridge.emitEvent({ t: "busy", value: true, label: "Summarizing session…" });
       await sleep(600);
@@ -343,9 +344,14 @@ async function main(): Promise<void> {
     skipSummary: async () => {
       pendingSummary = false;
     },
+    neverSummarizeSession: async () => {
+      neverSummarize = true;
+      pendingSummary = false;
+    },
     newSession: async () => {
       currentKey = `cli:demo-${sessions.length + 1}`;
       pendingSummary = false;
+      neverSummarize = false;
       bridge.emitEvent({ t: "clear" });
       bridge.emitEvent({ t: "alert", text: "New session started.", tone: "info" });
     },
@@ -361,6 +367,7 @@ async function main(): Promise<void> {
       if (!target) return;
       currentKey = key;
       pendingSummary = false;
+      neverSummarize = false;
       bridge.emitEvent({ t: "clear" });
       bridge.emitEvent({
         t: "replay",

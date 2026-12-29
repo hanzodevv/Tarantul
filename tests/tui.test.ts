@@ -20,6 +20,11 @@ import {
   fitHints,
   parseHint,
 } from "../src/cli/tui/keymap.js";
+import {
+  LEAVE_SUMMARY_ESC_INDEX,
+  LEAVE_SUMMARY_OPTIONS,
+  leaveSummaryDecision,
+} from "../src/cli/tui/leave-flow.js";
 import { inlineSpans, parseMarkdown, splitTableRow, stripEmoji } from "../src/cli/tui/markdown.js";
 import { buildModelPickerList } from "../src/cli/tui/model-picker.js";
 import { PALETTE_ITEMS, filterPalette, fuzzyScore } from "../src/cli/tui/palette.js";
@@ -140,6 +145,7 @@ describe("commands", () => {
       "/usage",
       "/settings",
       "/stop",
+      "/exit",
       "/help",
     ]);
   });
@@ -153,6 +159,8 @@ describe("commands", () => {
     expect(findCommand("/settings")?.id).toBe("settings");
     expect(findCommand("/config")?.id).toBe("settings");
     expect(findCommand("/effort")?.id).toBe("effort");
+    expect(findCommand("/exit")?.id).toBe("exit");
+    expect(findCommand("/quit")?.id).toBe("exit");
     expect(findCommand("  /HELP ")?.id).toBe("help");
     expect(findCommand("hello")).toBeNull();
     expect(findCommand("/nope")).toBeNull();
@@ -937,6 +945,23 @@ describe("palette", () => {
     expect(PALETTE_ITEMS.find((i) => i.id === "sessions")?.shortcut).toBe("ctrl+o");
     expect(PALETTE_ITEMS.find((i) => i.id === "new")?.shortcut).toBe("ctrl+n");
     expect(PALETTE_ITEMS.find((i) => i.id === "effort")?.shortcut).toBe("/effort");
+    expect(PALETTE_ITEMS.find((i) => i.id === "exit")?.command).toBe("/exit");
+  });
+});
+
+describe("leave summary prompt", () => {
+  it("offers yes, no and never-summarize options", () => {
+    expect(LEAVE_SUMMARY_OPTIONS.map((o) => o.label)).toEqual([
+      "Yes",
+      "No",
+      "Never summarize this session",
+    ]);
+    expect(LEAVE_SUMMARY_OPTIONS.every((o) => !o.header)).toBe(true);
+    expect(LEAVE_SUMMARY_ESC_INDEX).toBe(1);
+    expect(leaveSummaryDecision(0)).toBe("summarize");
+    expect(leaveSummaryDecision(1)).toBe("skip");
+    expect(leaveSummaryDecision(2)).toBe("never");
+    expect(leaveSummaryDecision(null)).toBe("skip");
   });
 });
 

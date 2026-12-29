@@ -93,6 +93,14 @@ export const COMMANDS: readonly CommandDef[] = [
     keywords: ["cancel", "abort"],
   },
   {
+    id: "exit",
+    slash: "/exit",
+    description: "quit tarantul",
+    aliases: ["/quit"],
+    local: true,
+    keywords: ["quit", "close"],
+  },
+  {
     id: "help",
     slash: "/help",
     description: "show help",

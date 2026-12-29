@@ -46,6 +46,11 @@ import {
   TOAST_MS,
   parseHint,
 } from "./keymap.js";
+import {
+  LEAVE_SUMMARY_ESC_INDEX,
+  LEAVE_SUMMARY_OPTIONS,
+  leaveSummaryDecision,
+} from "./leave-flow.js";
 import { buildModelPickerList } from "./model-picker.js";
 import { filterPalette } from "./palette.js";
 import type { SettingsEnv } from "./settings/registry.js";
@@ -222,27 +227,46 @@ export function App(props: TuiProps): ReactNode {
     state.transcript.items.length === 0 && !state.live.assistant && state.live.tools.length === 0;
 
   /**
-   * The leaving flow shared by `/new`, `/sessions` and quit: offer to
-   * summarize the pending turns (Yes / No, Esc = No), then run the chosen
-   * branch. A no-op when there is nothing to summarize.
+   * The leaving flow shown only on `/exit` and when switching sessions:
+   * offer to summarize pending turns (Yes / No / Never summarize this
+   * session, Esc = No), then run the chosen branch. A no-op when there is
+   * nothing to summarize or the session opted out.
    */
   const runLeaveFlow = useCallback(async (): Promise<void> => {
     if (!actions.hasPendingSummary()) return;
     const choice = await askModal(store, {
       title: "Summarize this session to memory?",
-      options: [{ label: "Yes" }, { label: "No" }],
-      escResolvesTo: 1,
+      options: LEAVE_SUMMARY_OPTIONS,
+      escResolvesTo: LEAVE_SUMMARY_ESC_INDEX,
       accent: "info",
       hint: "↑↓ select · enter choose · esc no",
     });
-    if (choice === 0) await actions.summarizeSession();
+    const decision = leaveSummaryDecision(choice);
+    if (decision === "summarize") await actions.summarizeSession();
+    else if (decision === "never") await actions.neverSummarizeSession();
     else await actions.skipSummary();
   }, [actions, store]);
 
+  /** Exit the TUI; only `/exit` offers the summarize prompt. */
+  const quit = useCallback(
+    async (summarize = false): Promise<void> => {
+      if (quittingRef.current) return;
+      quittingRef.current = true;
+      store.flush();
+      try {
+        if (summarize) await runLeaveFlow();
+      } finally {
+        props.onExit();
+      }
+    },
+    [props, runLeaveFlow, store],
+  );
+
   const startNewSession = useCallback(async (): Promise<void> => {
-    await runLeaveFlow();
+    // `/new` never prompts to summarize; save the fallback title silently.
+    await actions.skipSummary();
     await actions.newSession();
-  }, [actions, runLeaveFlow]);
+  }, [actions]);
 
   const openSessions = useCallback(async (): Promise<void> => {
     const list = actions.listSessions();
@@ -509,6 +533,9 @@ export function App(props: TuiProps): ReactNode {
         case "stop":
           stopTurn();
           break;
+        case "exit":
+          void quit(true);
+          break;
         case "settings":
           store.dispatch({ type: "set-view", view: { kind: "settings" } });
           break;
@@ -537,6 +564,7 @@ export function App(props: TuiProps): ReactNode {
       openEffortPicker,
       openModelPicker,
       openSessions,
+      quit,
       startNewSession,
       stopTurn,
       store,
@@ -582,18 +610,6 @@ export function App(props: TuiProps): ReactNode {
     },
     [store],
   );
-
-  const quit = useCallback(async (): Promise<void> => {
-    if (quittingRef.current) return;
-    quittingRef.current = true;
-    store.flush();
-    try {
-      // Summarize-on-leave runs while the UI is still alive.
-      await runLeaveFlow();
-    } finally {
-      props.onExit();
-    }
-  }, [props, runLeaveFlow, store]);
 
   const syncFollow = useCallback((): void => {
     setTimeout(() => {

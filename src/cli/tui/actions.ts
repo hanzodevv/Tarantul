@@ -71,7 +71,9 @@ export interface TuiActions {
   summarizeSession(): Promise<void>;
   /** Skip consolidation: only the fallback title and save. */
   skipSummary(): Promise<void>;
-  /** Start a fresh session; the leave flow already ran. */
+  /** Skip consolidation and persist the never-summarize flag for this session. */
+  neverSummarizeSession(): Promise<void>;
+  /** Start a fresh session without a summary prompt. */
   newSession(): Promise<void>;
   listSessions(): SessionChoice[];
   /** Switch to a saved session; the leave flow already ran. */
