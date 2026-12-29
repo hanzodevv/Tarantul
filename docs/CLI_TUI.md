@@ -182,14 +182,16 @@ key field, one row per configured model (label = display name or id, right side
 = id/overrides or `inherit defaults`), `Add model…`, and `Back`. Enter on a
 model row opens the wizard prefilled to edit that entry.
 
-**Model.** The root Model row opens the settings model manager: a provider list
-(providers with models first, then all remaining registry providers, with model
-counts) followed by the provider's model list plus `Add model…` at the end.
-Selecting a model activates it (with the `Model: provider/id` preview under the
-modal); `Add model…` opens the wizard and after saving reopens the refreshed
-model list. The `/model` command and clicking the composer model name keep the
-quick switch picker (models only, no add option); model labels there use the
-display name with the technical id as the right-hand detail.
+**Model Configurations.** The root `Model Configurations` row summarizes the
+configured providers/models and opens the settings model configuration manager
+for configuration only — it never switches the active model. The manager lists
+providers (providers with models first, then all remaining registry providers,
+with model counts); choosing a provider opens its model list (`Add model…` at
+the end). Selecting an existing model opens the edit wizard prefilled instead
+of activating it, and saving or cancelling returns to the refreshed model list.
+The `/model` command, `Ctrl+N`/`Ctrl+O` and clicking the composer model name
+keep the quick switch picker (models only, no add/edit option); model labels
+there use the display name with the technical id as the right-hand detail.
 
 **Model wizard.** Full-screen overlay (`views/model-wizard.tsx`) with its own
 header/status bar so the settings view keeps its section stack underneath. Steps:

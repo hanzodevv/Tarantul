@@ -41,7 +41,7 @@ function makeEnv(overrides: Partial<SettingsEnv> = {}) {
   const controller = new SettingsController(cfg, cfgPath);
   let advancedPath = "";
   let exited = false;
-  let pickedModel = false;
+  let configuredModels = false;
   let addedModel: string | null = null;
   let editedModel: { provider: string; modelId: string } | null = null;
   const session = {
@@ -64,8 +64,8 @@ function makeEnv(overrides: Partial<SettingsEnv> = {}) {
     controller,
     skillsLoader: new SkillsLoader(dir),
     getSession: () => session,
-    pickModel: () => {
-      pickedModel = true;
+    configureModels: () => {
+      configuredModels = true;
     },
     addModel: (providerName) => {
       addedModel = providerName;
@@ -91,7 +91,7 @@ function makeEnv(overrides: Partial<SettingsEnv> = {}) {
     cfgPath,
     advancedPath: () => advancedPath,
     exited: () => exited,
-    pickedModel: () => pickedModel,
+    configuredModels: () => configuredModels,
     addedModel: () => addedModel,
     editedModel: () => editedModel,
   };
@@ -118,7 +118,7 @@ describe("settings registry — root", () => {
     expect(root.heading).toBe("Settings");
     expect(root.title).toBe("");
     expect(labels(root.fields)).toEqual([
-      "Model",
+      "Model Configurations",
       "Provider / API keys",
       "Generation",
       "Tools",
@@ -130,7 +130,7 @@ describe("settings registry — root", () => {
       "Back to chat",
     ]);
     const read = (id: string): string => field(root.fields, id).display;
-    expect(read("model")).toBe("claude-sonnet");
+    expect(read("model")).toBe("1 provider · 1 model");
     expect(read("providers")).toBe("anthropic · key sk-a…7890");
     expect(read("generation")).toBe("0.1 · 8192 · 65536");
     expect(read("tools")).toBe("web on · exec on · memory on");
@@ -154,13 +154,14 @@ describe("settings registry — root", () => {
     expect(controller.overview().resolvedProvider).toBe("anthropic");
   });
 
-  it("Model opens the picker and Back to chat exits", () => {
-    const { env, pickedModel, exited } = makeEnv();
+  it("Model Configurations opens the config manager and Back to chat exits", () => {
+    const { env, configuredModels, exited } = makeEnv();
     const root = buildSection("root", env);
     const model = field(root.fields, "model");
+    expect(model.label).toBe("Model Configurations");
     expect(model.edit?.kind).toBe("action");
     if (model.edit?.kind === "action") void model.edit.run();
-    expect(pickedModel()).toBe(true);
+    expect(configuredModels()).toBe(true);
     const back = field(root.fields, "back");
     if (back.edit?.kind === "action") void back.edit.run();
     expect(exited()).toBe(true);
@@ -452,15 +453,22 @@ describe("settings registry — providers, skills, usage, advanced", () => {
     expect(buildSection("provider:unknown", env).id).toBe("root");
   });
 
-  it("root Model shows the active display name and reasoning effort", () => {
+  it("root Model Configurations summarizes configured providers and models", () => {
     const { env, controller } = makeEnv();
+    controller.addModel("openai", { id: "gpt-5" });
+    controller.addModel("anthropic", { id: "claude-haiku" });
+    const root = buildSection("root", env);
+    const row = field(root.fields, "model");
+    expect(row.label).toBe("Model Configurations");
+    expect(row.display).toBe("2 providers · 3 models");
+
+    // Display names/effort belong to chat, not the configuration summary.
     controller.updateModel("anthropic", "claude-sonnet", {
       id: "claude-sonnet",
       displayName: "Claude Sonnet",
       reasoningEffort: "medium",
     });
-    const root = buildSection("root", env);
-    expect(field(root.fields, "model").display).toBe("Claude Sonnet [medium]");
+    expect(field(buildSection("root", env).fields, "model").display).toBe("2 providers · 3 models");
   });
 
   it("Skills lists the available skills read-only and ends with Back", () => {

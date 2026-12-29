@@ -135,6 +135,7 @@ export function App(props: TuiProps): ReactNode {
     provider: string;
     label?: string;
     ids: string[];
+    action: "switch" | "edit";
   } | null>(null);
   const [modelWizard, setModelWizard] = useState<{
     provider: string;
@@ -319,7 +320,7 @@ export function App(props: TuiProps): ReactNode {
       alert(`No models under ${provider.label}.`);
       return;
     }
-    setModelPicker({ provider: provider.name, ids: models.map((m) => m.id) });
+    setModelPicker({ provider: provider.name, ids: models.map((m) => m.id), action: "switch" });
     const modelIndex = await askModal(store, {
       title: `Select model — ${provider.label}`,
       options: models.map((m) => {
@@ -347,32 +348,23 @@ export function App(props: TuiProps): ReactNode {
     async (providerName: string, providerLabel: string): Promise<void> => {
       const controller = props.settings.controller;
       const entries = controller.providerModelEntries(providerName);
-      const overview = controller.overview();
-      const activeProvider = overview.resolvedProvider;
-      const rawModel = overview.model;
-      const activeModelId = rawModel.includes("/")
-        ? rawModel.split("/").slice(1).join("/")
-        : rawModel;
       setModelPicker({
         provider: providerName,
         label: providerLabel,
         ids: entries.map((m) => m.id),
+        action: "edit",
       });
       const options: { label: string; detail?: string }[] = entries.map((m) => {
         const name = m.displayName?.trim() || m.id;
-        const current = providerName === activeProvider && m.id === activeModelId;
-        return {
-          label: name + (current ? "  (current)" : ""),
-          ...(m.displayName ? { detail: m.id } : {}),
-        };
+        return { label: name, ...(m.displayName ? { detail: m.id } : {}) };
       });
       options.push({ label: "Add model…", detail: "new" });
       const modelIndex = await askModal(store, {
-        title: `Select model — ${providerLabel}`,
+        title: `Model configurations — ${providerLabel}`,
         options,
         escResolvesTo: null,
         accent: "info",
-        hint: "↑↓ select · enter choose · esc cancel",
+        hint: "↑↓ select · enter edit · esc cancel",
       });
       setModelPicker(null);
       if (modelIndex === null) return;
@@ -387,17 +379,18 @@ export function App(props: TuiProps): ReactNode {
       }
       const model = entries[modelIndex];
       if (!model) return;
-      const result = actions.setModel(providerName, model.id);
-      if (result.ok) {
-        store.dispatch({ type: "set-model", model: `${providerName}/${model.id}` });
-      }
+      setModelWizard({
+        provider: providerName,
+        providerLabel,
+        existingId: model.id,
+        returnToList: true,
+      });
     },
-    [actions, props.settings.controller, store],
+    [props.settings.controller, store],
   );
 
   const openSettingsModelManager = useCallback(async (): Promise<void> => {
     const controller = props.settings.controller;
-    const activeProvider = controller.overview().resolvedProvider;
     const providers = controller
       .providerList()
       .map((p, index) => ({
@@ -408,11 +401,11 @@ export function App(props: TuiProps): ReactNode {
       .sort((a, b) => Number(b.modelCount > 0) - Number(a.modelCount > 0) || a.index - b.index)
       .map((entry) => entry.provider);
     const providerIndex = await askModal(store, {
-      title: "Select provider",
+      title: "Model configurations",
       options: providers.map((p) => {
         const count = controller.providerModels(p.name).length;
         return {
-          label: p.label + (p.name === activeProvider ? "  (current)" : ""),
+          label: p.label,
           detail: `${count} model${count === 1 ? "" : "s"}`,
         };
       }),
@@ -430,9 +423,10 @@ export function App(props: TuiProps): ReactNode {
     (result: ModelWizardResult): void => {
       const current = modelWizard;
       setModelWizard(null);
-      if (!result.saved) return;
-      const label = result.input?.displayName?.trim() || result.input?.id || "model";
-      store.dispatch({ type: "push-toast", text: `Model saved: ${label}`, tone: "info" });
+      if (result.saved) {
+        const label = result.input?.displayName?.trim() || result.input?.id || "model";
+        store.dispatch({ type: "push-toast", text: `Model saved: ${label}`, tone: "info" });
+      }
       if (current?.returnToList) {
         void openSettingsModelList(current.provider, current.providerLabel);
       }
@@ -899,7 +893,7 @@ export function App(props: TuiProps): ReactNode {
       controller: props.settings.controller,
       skillsLoader: props.settings.skillsLoader,
       getSession: props.settings.getSession,
-      pickModel: () => openSettingsModelManager(),
+      configureModels: () => openSettingsModelManager(),
       addModel: (providerName) => {
         const label =
           props.settings.controller.providerList().find((p) => p.name === providerName)?.label ??
@@ -981,7 +975,7 @@ export function App(props: TuiProps): ReactNode {
   const modelPreview =
     modelPicker && modal
       ? state.modalIndex < modelPicker.ids.length
-        ? `Model: ${modelPicker.provider}/${modelPicker.ids[state.modalIndex] ?? ""}`
+        ? `${modelPicker.action === "edit" ? "Edit model" : "Model"}: ${modelPicker.provider}/${modelPicker.ids[state.modalIndex] ?? ""}`
         : `Add a new model under ${modelPicker.label ?? modelPicker.provider}`
       : undefined;
 

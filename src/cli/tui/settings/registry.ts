@@ -13,7 +13,6 @@ import {
 } from "../../../config/settings.js";
 import type { Session } from "../../../session/manager.js";
 import type { SkillsLoader } from "../../../skills/index.js";
-import { modelLabel } from "../format.js";
 
 /**
  * Declarative settings sections over {@link SettingsController}.
@@ -74,8 +73,8 @@ export interface SettingsEnv {
   controller: SettingsController;
   skillsLoader: SkillsLoader;
   getSession: () => Session;
-  /** TUI-owned: opens the settings model manager (provider → models + add model). */
-  pickModel: () => void | Promise<void>;
+  /** TUI-owned: opens the settings model configuration manager (provider → models + add/edit). */
+  configureModels: () => void | Promise<void>;
   /** TUI-owned: opens the add-model wizard for a provider. */
   addModel: (providerName: string) => void;
   /** TUI-owned: opens the edit-model wizard for an existing entry. */
@@ -232,6 +231,12 @@ function rootSection(env: SettingsEnv): SettingsSection {
   const c = env.controller;
   const g = (path: string): unknown => c.getValue(path);
   const o = c.overview();
+  const configured = c.configuredProviders();
+  const totalModels = configured.reduce((sum, p) => sum + p.modelCount, 0);
+  const modelConfigSummary =
+    totalModels === 0
+      ? "no models"
+      : `${configured.length} provider${configured.length === 1 ? "" : "s"} · ${totalModels} model${totalModels === 1 ? "" : "s"}`;
   return {
     id: ROOT_SECTION,
     title: "",
@@ -239,9 +244,9 @@ function rootSection(env: SettingsEnv): SettingsSection {
     fields: [
       {
         id: "model",
-        label: "Model",
-        display: modelLabel(o.model, c.effectiveReasoningEffort(), c.activeModelDisplayName()),
-        edit: { kind: "action", run: () => env.pickModel() },
+        label: "Model Configurations",
+        display: modelConfigSummary,
+        edit: { kind: "action", run: () => env.configureModels() },
       },
       {
         id: "providers",
