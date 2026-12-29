@@ -61,6 +61,20 @@ export function Modal({ spec, index, onPick, onStep, preview }: ModalProps) {
         ))}
         {visible.map((option, i) => {
           const optionIndex = start + i;
+          if (option.header) {
+            return (
+              <box
+                key={`${optionIndex}:${option.label}`}
+                height={1}
+                flexDirection="row"
+                backgroundColor={palette.surface}
+              >
+                <text fg={palette.secondary} attributes={palette.bold}>
+                  {`  ${stripEmoji(option.label)}`}
+                </text>
+              </box>
+            );
+          }
           const selected = optionIndex === index;
           const emphasis = selected && palette.monochrome ? palette.inverse : 0;
           return (

@@ -50,11 +50,13 @@ export interface PermissionPrompt {
   resolve: (decision: PermDecision) => void;
 }
 
-/** One selectable row in a {@link SelectorSpec} overlay. */
+/** One row in a {@link SelectorSpec} overlay; rows with `header` are non-selectable group labels. */
 export interface SelectOption {
   label: string;
   /** Dim inline detail, e.g. a relative timestamp. */
   detail?: string;
+  /** Group heading (e.g. provider name) rendered as a label and skipped by navigation. */
+  header?: boolean;
 }
 
 /**

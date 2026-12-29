@@ -12,6 +12,7 @@ import type {
   PermDecision,
   PermissionPrompt,
   ReplayEntry,
+  SelectOption,
   SelectorSpec,
   TranscriptItem,
   UiEvent,
@@ -155,8 +156,41 @@ function clampIndex(index: number, length: number): number {
   return Math.min(length - 1, Math.max(0, index));
 }
 
+/** Nearest selectable (non-header) option at or after `preferred`, else before it. */
+export function firstSelectableOption(options: readonly SelectOption[], preferred = 0): number {
+  if (options.length === 0) return 0;
+  const start = clampIndex(preferred, options.length);
+  if (!options[start]?.header) return start;
+  for (let i = start + 1; i < options.length; i++) {
+    if (!options[i]?.header) return i;
+  }
+  for (let i = start - 1; i >= 0; i--) {
+    if (!options[i]?.header) return i;
+  }
+  return 0;
+}
+
+/** Move one selectable (non-header) option in `delta` direction; clamps at bounds. */
+export function stepSelectableOption(
+  options: readonly SelectOption[],
+  current: number,
+  delta: number,
+): number {
+  if (options.length === 0) return 0;
+  const base = clampIndex(current, options.length);
+  if (delta === 0) return base;
+  const direction = delta < 0 ? -1 : 1;
+  let next = base;
+  for (let i = 0; i < options.length; i++) {
+    next += direction;
+    if (next < 0 || next >= options.length) return base;
+    if (!options[next]?.header) return next;
+  }
+  return base;
+}
+
 function modalIndexFor(pending: PendingModal): number {
-  return clampIndex(pending.spec.selectedIndex ?? 0, pending.spec.options.length);
+  return firstSelectableOption(pending.spec.options, pending.spec.selectedIndex ?? 0);
 }
 
 /** Pure reducer for the whole TUI state. */
@@ -235,7 +269,7 @@ export function tuiReduce(state: TuiState, action: TuiAction): TuiState {
 
     case "set-modal-index": {
       const next = state.modal
-        ? clampIndex(action.index, state.modal.spec.options.length)
+        ? firstSelectableOption(state.modal.spec.options, action.index)
         : action.index;
       return next === state.modalIndex ? state : { ...state, modalIndex: next };
     }
@@ -412,6 +446,7 @@ export function createTuiStore(init: TuiInit): TuiStore {
 export function answerModal(store: TuiStore, index: number | null): void {
   const pending = store.getState().modal;
   if (!pending) return;
+  if (index !== null && pending.spec.options[index]?.header) return;
   store.dispatch({ type: "close-modal" });
   pending.resolve(index);
 }

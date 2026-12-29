@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { RGBA } from "@opentui/core";
 import { TuiHook } from "../src/cli/tui/TuiHook.js";
+import type { ModelChoice, ProviderChoice } from "../src/cli/tui/actions.js";
 import { COMMANDS, filterCommands, findCommand } from "../src/cli/tui/commands.js";
 import { buildPermissionDiff, diffLines } from "../src/cli/tui/diff.js";
 import {
@@ -20,13 +21,17 @@ import {
   parseHint,
 } from "../src/cli/tui/keymap.js";
 import { inlineSpans, parseMarkdown, splitTableRow, stripEmoji } from "../src/cli/tui/markdown.js";
+import { buildModelPickerList } from "../src/cli/tui/model-picker.js";
 import { PALETTE_ITEMS, filterPalette, fuzzyScore } from "../src/cli/tui/palette.js";
 import { buildReplayEntries } from "../src/cli/tui/replay.js";
 import {
+  answerModal,
   answerPermission,
   askModal,
   createInitialState,
   createTuiStore,
+  firstSelectableOption,
+  stepSelectableOption,
   tuiReduce,
 } from "../src/cli/tui/store.js";
 import { layoutTable } from "../src/cli/tui/table.js";
@@ -412,6 +417,71 @@ describe("markdown", () => {
     expect(rendered.join("\n")).toContain("images");
     const bold = lines.flat().find((span) => span.bold && span.text.includes("file"));
     expect(bold).toBeDefined();
+  });
+});
+
+describe("model picker", () => {
+  const providers: ProviderChoice[] = [
+    { name: "anthropic", label: "Anthropic", modelCount: 2, current: false },
+    { name: "deepseek", label: "DeepSeek", modelCount: 1, current: true },
+  ];
+  const models: Record<string, ModelChoice[]> = {
+    anthropic: [
+      { id: "claude-sonnet-4-5", displayName: "Claude Sonnet 4.5", current: false },
+      { id: "claude-haiku-4-5", displayName: "Claude Haiku 4.5", current: false },
+    ],
+    deepseek: [{ id: "deepseek-v4-flash", displayName: "DeepSeek V4 Flash", current: true }],
+  };
+
+  it("groups every model directly under its provider header", () => {
+    const list = buildModelPickerList(providers, (name) => models[name] ?? []);
+    expect(list.options).toEqual([
+      { label: "Anthropic", header: true },
+      { label: "Claude Sonnet 4.5", detail: "claude-sonnet-4-5" },
+      { label: "Claude Haiku 4.5", detail: "claude-haiku-4-5" },
+      { label: "DeepSeek", header: true },
+      { label: "DeepSeek V4 Flash  (current)", detail: "deepseek-v4-flash" },
+    ]);
+    expect(list.targets).toEqual([
+      null,
+      { provider: "anthropic", modelId: "claude-sonnet-4-5" },
+      { provider: "anthropic", modelId: "claude-haiku-4-5" },
+      null,
+      { provider: "deepseek", modelId: "deepseek-v4-flash" },
+    ]);
+    expect(list.selectedIndex).toBe(4);
+  });
+
+  it("skips non-selectable provider headers during modal navigation", async () => {
+    const list = buildModelPickerList(providers, (name) => models[name] ?? []);
+    expect(firstSelectableOption(list.options, 0)).toBe(1);
+    expect(firstSelectableOption(list.options, 3)).toBe(4);
+    expect(stepSelectableOption(list.options, 1, 1)).toBe(2);
+    expect(stepSelectableOption(list.options, 2, 1)).toBe(4);
+    expect(stepSelectableOption(list.options, 4, 1)).toBe(4);
+    expect(stepSelectableOption(list.options, 4, -1)).toBe(2);
+    expect(stepSelectableOption(list.options, 1, -1)).toBe(1);
+
+    const store = createTuiStore({ entries: [], history: [] });
+    let picked: number | null | undefined;
+    void askModal(store, {
+      title: "Select model",
+      options: list.options,
+      selectedIndex: 3,
+      escResolvesTo: null,
+      accent: "info",
+    }).then((index) => {
+      picked = index;
+    });
+    expect(store.getState().modalIndex).toBe(4);
+    store.dispatch({ type: "set-modal-index", index: 3 });
+    expect(store.getState().modalIndex).toBe(4);
+    answerModal(store, 3);
+    expect(store.getState().modal).not.toBeNull();
+    answerModal(store, 4);
+    await Promise.resolve();
+    expect(picked).toBe(4);
+    store.dispose();
   });
 });
 

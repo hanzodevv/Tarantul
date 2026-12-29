@@ -66,6 +66,7 @@ the model id, and with reasoning effort configured the model reads
 | `src/cli/tui/commands.ts` | Single command registry (help, autocomplete, palette, submit). |
 | `src/cli/tui/palette.ts` | Palette items + fuzzy filter. |
 | `src/cli/tui/keymap.ts` | Context hint rows, `fitHints`, timings. |
+| `src/cli/tui/model-picker.ts` | Pure grouped `/model` list builder (provider headers + model rows, current selection). |
 | `src/cli/tui/theme.ts` | Design tokens (hex sampled from the mockups) + 256/16/`NO_COLOR` resolution. |
 | `src/cli/tui/glyphs.ts` | Unicode glyphs + ASCII fallback (`TARANTUL_ASCII`, `TERM=dumb`). |
 | `src/cli/tui/markdown.ts` | Markdown → blocks/spans (headings, lists, quotes, fences, GFM tables, inline). |
@@ -189,9 +190,13 @@ providers (providers with models first, then all remaining registry providers,
 with model counts); choosing a provider opens its model list (`Add model…` at
 the end). Selecting an existing model opens the edit wizard prefilled instead
 of activating it, and saving or cancelling returns to the refreshed model list.
-The `/model` command, `Ctrl+N`/`Ctrl+O` and clicking the composer model name
-keep the quick switch picker (models only, no add/edit option); model labels
-there use the display name with the technical id as the right-hand detail.
+The `/model` command and clicking the composer model name open a single
+grouped `Select model` overlay: each configured provider is a non-selectable
+header (`secondary`, bold) followed directly by its models (display name with
+the technical id as detail); the active model is preselected and marked
+`(current)`. Choosing a model row switches the active model; provider headers
+are skipped by arrow keys/wheel and ignored by Enter/click. Model labels use
+the display name with the technical id as the right-hand detail.
 
 **Model wizard.** Full-screen overlay (`views/model-wizard.tsx`) with its own
 header/status bar so the settings view keeps its section stack underneath. Steps:

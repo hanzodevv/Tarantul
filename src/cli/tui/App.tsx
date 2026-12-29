@@ -46,6 +46,7 @@ import {
   TOAST_MS,
   parseHint,
 } from "./keymap.js";
+import { buildModelPickerList } from "./model-picker.js";
 import { filterPalette } from "./palette.js";
 import type { SettingsEnv } from "./settings/registry.js";
 import {
@@ -55,6 +56,7 @@ import {
   answerPermission,
   askModal,
   createTuiStore,
+  stepSelectableOption,
   useTuiState,
 } from "./store.js";
 import { palette } from "./theme.js";
@@ -135,7 +137,6 @@ export function App(props: TuiProps): ReactNode {
     provider: string;
     label?: string;
     ids: string[];
-    action: "switch" | "edit";
   } | null>(null);
   const [modelWizard, setModelWizard] = useState<{
     provider: string;
@@ -298,49 +299,27 @@ export function App(props: TuiProps): ReactNode {
 
   const openModelPicker = useCallback(async (): Promise<void> => {
     const providers = actions.listProviders();
-    if (providers.length === 0) {
-      alert("No models configured. Add them under providers.<name>.models in your config.json.");
+    const { options, targets, selectedIndex } = buildModelPickerList(providers, (name) =>
+      actions.listModels(name),
+    );
+    if (options.length === 0) {
+      alert("No models configured. Add them in /settings → Model Configurations.");
       return;
     }
-    const providerIndex = await askModal(store, {
-      title: "Select provider",
-      options: providers.map((p) => ({
-        label: p.label + (p.current ? "  (current)" : ""),
-        detail: `${p.modelCount} model${p.modelCount === 1 ? "" : "s"}`,
-      })),
+    const picked = await askModal(store, {
+      title: "Select model",
+      options,
       escResolvesTo: null,
       accent: "info",
-      hint: "↑↓ select · enter open · esc cancel",
-    });
-    if (providerIndex === null) return;
-    const provider = providers[providerIndex];
-    if (!provider) return;
-    const models = actions.listModels(provider.name);
-    if (models.length === 0) {
-      alert(`No models under ${provider.label}.`);
-      return;
-    }
-    setModelPicker({ provider: provider.name, ids: models.map((m) => m.id), action: "switch" });
-    const modelIndex = await askModal(store, {
-      title: `Select model — ${provider.label}`,
-      options: models.map((m) => {
-        const name = m.displayName?.trim() || m.id;
-        return {
-          label: name + (m.current ? "  (current)" : ""),
-          ...(m.displayName ? { detail: m.id } : {}),
-        };
-      }),
-      escResolvesTo: null,
-      accent: "info",
+      selectedIndex,
       hint: "↑↓ select · enter switch · esc cancel",
     });
-    setModelPicker(null);
-    if (modelIndex === null) return;
-    const model = models[modelIndex];
-    if (!model) return;
-    const result = actions.setModel(provider.name, model.id);
+    if (picked === null) return;
+    const target = targets[picked];
+    if (!target) return;
+    const result = actions.setModel(target.provider, target.modelId);
     if (result.ok) {
-      store.dispatch({ type: "set-model", model: `${provider.name}/${model.id}` });
+      store.dispatch({ type: "set-model", model: `${target.provider}/${target.modelId}` });
     }
   }, [actions, alert, store]);
 
@@ -352,7 +331,6 @@ export function App(props: TuiProps): ReactNode {
         provider: providerName,
         label: providerLabel,
         ids: entries.map((m) => m.id),
-        action: "edit",
       });
       const options: { label: string; detail?: string }[] = entries.map((m) => {
         const name = m.displayName?.trim() || m.id;
@@ -693,9 +671,15 @@ export function App(props: TuiProps): ReactNode {
     if (current.modal) {
       const spec = current.modal.spec;
       if (key.name === "up") {
-        store.dispatch({ type: "set-modal-index", index: current.modalIndex - 1 });
+        store.dispatch({
+          type: "set-modal-index",
+          index: stepSelectableOption(spec.options, current.modalIndex, -1),
+        });
       } else if (key.name === "down") {
-        store.dispatch({ type: "set-modal-index", index: current.modalIndex + 1 });
+        store.dispatch({
+          type: "set-modal-index",
+          index: stepSelectableOption(spec.options, current.modalIndex, 1),
+        });
       } else if (key.name === "return" || key.name === "kpenter") {
         answerModal(store, current.modalIndex);
       } else if (key.name === "escape") {
@@ -975,7 +959,7 @@ export function App(props: TuiProps): ReactNode {
   const modelPreview =
     modelPicker && modal
       ? state.modalIndex < modelPicker.ids.length
-        ? `${modelPicker.action === "edit" ? "Edit model" : "Model"}: ${modelPicker.provider}/${modelPicker.ids[state.modalIndex] ?? ""}`
+        ? `Edit model: ${modelPicker.provider}/${modelPicker.ids[state.modalIndex] ?? ""}`
         : `Add a new model under ${modelPicker.label ?? modelPicker.provider}`
       : undefined;
 
@@ -1052,7 +1036,10 @@ export function App(props: TuiProps): ReactNode {
           index={state.modalIndex}
           onPick={(index) => answerModal(store, index)}
           onStep={(delta) =>
-            store.dispatch({ type: "set-modal-index", index: state.modalIndex + delta })
+            store.dispatch({
+              type: "set-modal-index",
+              index: stepSelectableOption(modal.spec.options, state.modalIndex, delta),
+            })
           }
           preview={modelPreview}
         />
