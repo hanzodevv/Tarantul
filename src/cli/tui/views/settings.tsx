@@ -40,7 +40,7 @@ export interface SettingsViewProps {
  * input turns the panel border to error with the reason under the row.
  */
 export function SettingsView({ env, store, modalOpen, onTitle }: SettingsViewProps) {
-  const { height } = useTerminalDimensions();
+  const { width, height } = useTerminalDimensions();
   const [sectionId, setSectionId] = useState(ROOT_SECTION);
   const [stack, setStack] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
@@ -119,6 +119,7 @@ export function SettingsView({ env, store, modalOpen, onTitle }: SettingsViewPro
   };
 
   const activate = (field: SettingsField, fieldIndex: number): void => {
+    if (field.separator) return;
     setIndex(fieldIndex);
     setError(null);
     if (field.opens) {
@@ -167,7 +168,15 @@ export function SettingsView({ env, store, modalOpen, onTitle }: SettingsViewPro
   };
 
   const move = (delta: number): void => {
-    setIndex((i) => Math.min(Math.max(0, i + delta), Math.max(0, total - 1)));
+    let next = index + delta;
+    while (next >= 0 && next < total) {
+      if (!section.fields[next]?.separator) {
+        setIndex(next);
+        setError(null);
+        return;
+      }
+      next += delta;
+    }
     setError(null);
   };
 
@@ -274,6 +283,13 @@ export function SettingsView({ env, store, modalOpen, onTitle }: SettingsViewPro
         </text>
         {visible.map((field, i) => {
           const fieldIndex = start + i;
+          if (field.separator) {
+            return (
+              <box key={field.id} height={1} flexShrink={0}>
+                <text fg={palette.muted}>{"─".repeat(Math.max(4, width - 10))}</text>
+              </box>
+            );
+          }
           const selected = fieldIndex === index && !edit;
           const editing = edit !== null && edit.fieldId === field.id;
           const selectedBg = selected && !palette.monochrome ? palette.primary : palette.surface;

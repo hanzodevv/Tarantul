@@ -365,6 +365,36 @@ describe("settings registry — providers, skills, usage, advanced", () => {
     expect(controller.overview().provider).toBe("anthropic");
   });
 
+  it("groups configured providers first, then a divider and unconfigured providers", () => {
+    const { env, controller } = makeEnv();
+    controller.setApiKey("openrouter", "sk-or-test-1234567890");
+    controller.addModel("ollama", { id: "llama3.2" });
+    controller.setValue("providers.custom.apiBase", "https://example.com/v1");
+
+    const providers = buildSection("providers", env);
+    const ids = providers.fields.map((f) => f.id);
+    const dividerIndex = ids.indexOf("separator.providers");
+    expect(dividerIndex).toBeGreaterThan(0);
+
+    const configuredIds = ids.slice(1, dividerIndex);
+    expect(configuredIds).toEqual([
+      "provider.custom",
+      "provider.openrouter",
+      "provider.anthropic",
+      "provider.ollama",
+    ]);
+    const divider = providers.fields[dividerIndex];
+    expect(divider?.separator).toBe(true);
+    expect(divider?.edit).toBeUndefined();
+
+    const unconfiguredIds = ids.slice(dividerIndex + 1, -1);
+    expect(unconfiguredIds).toContain("provider.openai");
+    expect(unconfiguredIds).toContain("provider.deepseek");
+    expect(unconfiguredIds).toContain("provider.tokenrouter");
+    expect(unconfiguredIds).not.toContain("provider.anthropic");
+    expect(providers.fields[providers.fields.length - 1]?.edit?.kind).toBe("back");
+  });
+
   it("provider detail shows the API key, model rows and Add model…", () => {
     const { env, controller, addedModel, editedModel } = makeEnv();
     const detail = buildSection("provider:anthropic", env);

@@ -269,7 +269,7 @@ src/
   skills/       Skill discovery and loading
   utils/        Logging, token estimation, runtime helpers
 skills/         Built-in skill definitions (SKILL.md + YAML frontmatter)
-tests/          653 tests across 20 files
+tests/          654 tests across 20 files
 ```
 
 The agent is a single tool-using loop shared by every front end (CLI, API, channels): build messages → call the provider → run any returned tool calls → loop until a final answer.
@@ -310,7 +310,7 @@ bun run format           # biome format --write
 
 - Relative imports use a `.js` extension even for `.ts` files (`moduleResolution: bundler`).
 - The `@/*` path alias maps to `src/*`.
-- 653 tests across 20 files (`agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`).
+- 654 tests across 20 files (`agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`).
 
 ---
 

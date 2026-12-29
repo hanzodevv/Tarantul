@@ -5,7 +5,12 @@ import {
   type ReasoningEffort,
   normalizeModalities,
 } from "../../../config/schema.js";
-import { type SettingsController, type SettingsResult, maskKey } from "../../../config/settings.js";
+import {
+  type ProviderListEntry,
+  type SettingsController,
+  type SettingsResult,
+  maskKey,
+} from "../../../config/settings.js";
 import type { Session } from "../../../session/manager.js";
 import type { SkillsLoader } from "../../../skills/index.js";
 import { modelLabel } from "../format.js";
@@ -52,6 +57,8 @@ export interface SettingsField {
   opens?: string;
   /** Edit behaviour on Enter; absent = inert row. */
   edit?: SettingsEdit;
+  /** Horizontal divider row: rendered as a rule and skipped by navigation. */
+  separator?: boolean;
 }
 
 export interface SettingsSection {
@@ -450,6 +457,26 @@ function modelDisplaySummary(model: ModelConfig): string {
 
 const PROVIDER_SECTION_PREFIX = "provider:";
 
+function isProviderConfigured(
+  controller: SettingsController,
+  provider: ProviderListEntry,
+): boolean {
+  if (provider.hasKey) return true;
+  if (controller.providerModels(provider.name).length > 0) return true;
+  const apiBase = controller.getValue(`providers.${provider.name}.apiBase`);
+  return typeof apiBase === "string" && apiBase.trim().length > 0;
+}
+
+function providerRow(controller: SettingsController, provider: ProviderListEntry): SettingsField {
+  const key = maskKey(String(controller.getValue(`providers.${provider.name}.apiKey`) ?? ""));
+  return {
+    id: `provider.${provider.name}`,
+    label: provider.label,
+    display: `${key}${providerSuffix(provider)}`,
+    opens: `${PROVIDER_SECTION_PREFIX}${provider.name}`,
+  };
+}
+
 function providersSection(env: SettingsEnv): SettingsSection {
   const c = env.controller;
   const o = c.overview();
@@ -466,15 +493,18 @@ function providersSection(env: SettingsEnv): SettingsSection {
       },
     },
   ];
-  for (const p of c.providerList()) {
-    const key = maskKey(String(c.getValue(`providers.${p.name}.apiKey`) ?? ""));
-    fields.push({
-      id: `provider.${p.name}`,
-      label: p.label,
-      display: `${key}${providerSuffix(p)}`,
-      opens: `${PROVIDER_SECTION_PREFIX}${p.name}`,
-    });
+  const providers = c.providerList();
+  const configured: ProviderListEntry[] = [];
+  const unconfigured: ProviderListEntry[] = [];
+  for (const provider of providers) {
+    if (isProviderConfigured(c, provider)) configured.push(provider);
+    else unconfigured.push(provider);
   }
+  for (const provider of configured) fields.push(providerRow(c, provider));
+  if (configured.length > 0 && unconfigured.length > 0) {
+    fields.push({ id: "separator.providers", label: "", display: "", separator: true });
+  }
+  for (const provider of unconfigured) fields.push(providerRow(c, provider));
   fields.push(backField());
   return { id: "providers", title: "providers", heading: "Provider / API keys", fields };
 }

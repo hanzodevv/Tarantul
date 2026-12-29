@@ -174,7 +174,10 @@ every change is schema-validated and persisted; a rejected value keeps the row
 in edit mode, turns the panel border to `error` and shows the reason under the
 field.
 
-**Providers.** Enter on a provider row opens `provider:<name>`: the masked API
+**Providers.** The provider list puts configured providers first (non-empty API
+key, configured models, or a custom `apiBase`), then a muted horizontal divider
+row that keyboard navigation skips, then the remaining providers in registry
+order. Enter on a provider row opens `provider:<name>`: the masked API
 key field, one row per configured model (label = display name or id, right side
 = id/overrides or `inherit defaults`), `Add model…`, and `Back`. Enter on a
 model row opens the wizard prefilled to edit that entry.
