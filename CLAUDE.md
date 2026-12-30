@@ -72,6 +72,12 @@ When touching these, prefer conditional-copy (return the same reference when not
 
 `bun test` runs all suites in `tests/` (one file per area: `agent-core`, `api`, `channels`, `chat-sessions`, `cli`, `config`, `cron-memory`, `memory-search`, `providers`, `session-bus`, `settings`, `settings-registry`, `skills`, `ssrf`, `state`, `text`, `tools`, `tui`, `utils`, `web`). Coverage is enabled by default and the per-test timeout is 30s (`bunfig.toml`). `bench/` holds TUI benchmarks (`tui.bench.ts`, `tui-render.bench.ts`).
 
+## Git Workflow
+
+- **Always work on a new, appropriate branch.** Never work directly on `main` or another shared branch. Use conventional prefixes: `feat/`, `fix/`, `chore/`, `refactor/`, `docs/`, `test/`, etc.
+- **Commit after every change.** Each logical change must be committed before moving on to the next one.
+- **Keep commit messages short and clear.** Describe what changed in a concise way. No long explanations, essays, or two-kilometer monologues.
+
 ## Agent skills
 
 ### Issue tracker
