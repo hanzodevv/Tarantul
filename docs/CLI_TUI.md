@@ -221,11 +221,11 @@ shown inline. Saving calls `SettingsController.addModel` / `updateModel`
 `reasoningVariants`, plus the existing generation overrides); editing preserves
 unmanaged fields and renaming the active model updates `agents.defaults.model`.
 `modalities` is always normalized to include `text` (the UI cannot disable it);
-omitted means text only. At runtime `image` gates the image pipeline: without
-it, attachments and image tool/channel output are replaced with text
-placeholders instead of being sent to the model. Display names are shown in the
-composer, start screen, `/status`, settings and model lists while API calls
-always use the model id.
+omitted means text only. At runtime `image` and `video` gate their respective
+pipelines: without them, attachments and matching tool/channel output are
+replaced with text placeholders instead of being sent to the model. Display
+names are shown in the composer, start screen, `/status`, settings and model
+lists while API calls always use the model id.
 
 ## Permission prompt
 
