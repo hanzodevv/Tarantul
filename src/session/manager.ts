@@ -111,7 +111,7 @@ export class Session implements SessionData {
         role: m["role"],
         content: m["content"] ?? "",
       };
-      for (const key of ["tool_calls", "tool_call_id", "name"] as const) {
+      for (const key of ["tool_calls", "tool_call_id", "name", "media"] as const) {
         if (key in m) entry[key] = m[key];
       }
       return entry;

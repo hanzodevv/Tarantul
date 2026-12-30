@@ -44,6 +44,7 @@ import { createProvider } from "../providers/factory.js";
 import { type Session, SessionManager } from "../session/manager.js";
 import { BUILTIN_SKILLS_DIR, SkillsLoader } from "../skills/index.js";
 import { setLogLevel } from "../utils/logger.js";
+import { modalitiesIncludeImage } from "../utils/images.js";
 import { VERSION } from "../version.js";
 import {
   CLI_MEMORY_KEY,
@@ -245,7 +246,11 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
   const restrictWs = cfg.tools.restrictToWorkspace;
   const allowedDir = restrictWs ? wsPath : undefined;
   const extraRead = restrictWs ? [BUILTIN_SKILLS_DIR] : undefined;
-  tools.register(new ReadFileTool(wsPath, allowedDir, extraRead, askPermission));
+  tools.register(
+    new ReadFileTool(wsPath, allowedDir, extraRead, askPermission, () =>
+      modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+    ),
+  );
   tools.register(new WriteFileTool(wsPath, allowedDir, null, askPermission));
   tools.register(new EditFileTool(wsPath, allowedDir, null, askPermission));
   tools.register(new ListDirTool(wsPath, allowedDir, null, askPermission));
@@ -260,7 +265,11 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
     );
   }
   if (cfg.tools.web.enable) {
-    tools.register(new WebFetchTool(cfg.tools.web.proxy, cfg.tools.web.allowPrivateAddresses));
+    tools.register(
+      new WebFetchTool(cfg.tools.web.proxy, cfg.tools.web.allowPrivateAddresses, () =>
+        modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+      ),
+    );
     tools.register(
       new WebSearchTool({
         provider: cfg.tools.web.search.provider,
@@ -305,6 +314,19 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
     contextWindowTokens: activeModel.contextWindowTokens,
     reasoningEffort: activeModel.reasoningEffort,
     providerRetryMode: activeModel.providerRetryMode,
+    inputModalities: activeModel.modalities,
+  };
+  const refreshRunSpec = (): void => {
+    const active = resolveActiveModel(cfg);
+    runSpec.model = cfg.agents.defaults.model;
+    runSpec.maxIterations = active.maxToolIterations;
+    runSpec.maxToolResultChars = active.maxToolResultChars;
+    runSpec.temperature = active.temperature;
+    runSpec.maxTokens = active.maxTokens;
+    runSpec.contextWindowTokens = active.contextWindowTokens;
+    runSpec.reasoningEffort = active.reasoningEffort;
+    runSpec.providerRetryMode = active.providerRetryMode;
+    runSpec.inputModalities = active.modalities;
   };
 
   // Skills + system prompt
@@ -315,7 +337,14 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
     const memory = memoryStores.for(key).getMemoryContext();
     const skillsSummary = skillsLoader.buildSkillsSummary();
     const alwaysContent = skillsLoader.loadSkillsForContext(skillsLoader.getAlwaysSkills());
-    return promptCache.get(key, memory, skillsSummary, alwaysContent, tools.toolNames);
+    return promptCache.get(
+      key,
+      memory,
+      skillsSummary,
+      alwaysContent,
+      tools.toolNames,
+      resolveActiveModel(cfg).modalities,
+    );
   };
 
   // --- SettingsController (same as CLI Agent — model/provider changes rebuild runtime) ---
@@ -323,8 +352,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
     onProviderChange: () => {
       provider = createProvider(cfg);
       runner = new AgentRunner(provider);
-      // Update runSpec model name to reflect the new model
-      (runSpec as Record<string, unknown>)["model"] = cfg.agents.defaults.model;
+      refreshRunSpec();
     },
   });
 
@@ -344,6 +372,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
         channel: o.channel ?? null,
         chatId: o.chatId ?? null,
         timezone: cfg.agents.defaults.timezone,
+        modalities: resolveActiveModel(cfg).modalities,
       }),
     getToolDefinitions: () => tools.getDefinitions(),
     ...(memoryService ? { onConsolidated: (key: string) => memoryService?.reindex(key) } : {}),
@@ -389,7 +418,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
       onProviderRebuild: () => {
         provider = createProvider(cfg);
         runner = new AgentRunner(provider);
-        (runSpec as Record<string, unknown>)["model"] = cfg.agents.defaults.model;
+        refreshRunSpec();
       },
       permissions: permissionRegistry,
       startedAt,
@@ -520,7 +549,11 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   const restrictWs = cfg.tools.restrictToWorkspace;
   const allowedDir = restrictWs ? wsPath : undefined;
   const extraRead = restrictWs ? [BUILTIN_SKILLS_DIR] : undefined;
-  tools.register(new ReadFileTool(wsPath, allowedDir, extraRead, askPermission));
+  tools.register(
+    new ReadFileTool(wsPath, allowedDir, extraRead, askPermission, () =>
+      modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+    ),
+  );
   tools.register(new WriteFileTool(wsPath, allowedDir, null, askPermission));
   tools.register(new EditFileTool(wsPath, allowedDir, null, askPermission));
   tools.register(new ListDirTool(wsPath, allowedDir, null, askPermission));
@@ -535,7 +568,11 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     );
   }
   if (cfg.tools.web.enable) {
-    tools.register(new WebFetchTool(cfg.tools.web.proxy, cfg.tools.web.allowPrivateAddresses));
+    tools.register(
+      new WebFetchTool(cfg.tools.web.proxy, cfg.tools.web.allowPrivateAddresses, () =>
+        modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+      ),
+    );
     // web_search is always available — the default provider (DuckDuckGo) needs
     // no API key; keyed providers surface a config hint at call time if unset.
     tools.register(
@@ -575,7 +612,14 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     const skillsSummary = skillsLoader.buildSkillsSummary();
     const alwaysSkills = skillsLoader.getAlwaysSkills();
     const alwaysContent = skillsLoader.loadSkillsForContext(alwaysSkills);
-    return promptCache.get(key, memory, skillsSummary, alwaysContent, tools.toolNames);
+    return promptCache.get(
+      key,
+      memory,
+      skillsSummary,
+      alwaysContent,
+      tools.toolNames,
+      resolveActiveModel(cfg).modalities,
+    );
   }
 
   // Command router for /slash commands
@@ -601,15 +645,16 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
     const session = sessions.getOrCreate(currentSessionId);
     const history = session.getHistory(0);
 
+    const active = resolveActiveModel(cfg);
     const messages = buildMessages({
       history,
       currentMessage: userMessage,
       systemPrompt: getSystemPrompt(CLI_MEMORY_KEY),
       channel: "cli",
       chatId: "direct",
+      modalities: active.modalities,
     });
 
-    const active = resolveActiveModel(cfg);
     const result = await runner.run({
       initialMessages: messages,
       tools,
@@ -621,6 +666,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       contextWindowTokens: active.contextWindowTokens,
       reasoningEffort: active.reasoningEffort,
       providerRetryMode: active.providerRetryMode,
+      inputModalities: active.modalities,
       progressCallback: async (msg: string) => printProgress(msg),
     });
 
@@ -694,15 +740,16 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       const session = sessions.getOrCreate(currentSessionId);
       const history = session.getHistory(0);
 
+      const active = resolveActiveModel(cfg);
       const messages = buildMessages({
         history,
         currentMessage: userMessage,
         systemPrompt: getSystemPrompt(CLI_MEMORY_KEY),
         channel: "cli",
         chatId: "direct",
+        modalities: active.modalities,
       });
 
-      const active = resolveActiveModel(cfg);
       const hook = new TuiHook(bridge, cfg.agents.defaults.model);
       const result = await runner.run({
         initialMessages: messages,
@@ -715,6 +762,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         contextWindowTokens: active.contextWindowTokens,
         reasoningEffort: active.reasoningEffort,
         providerRetryMode: active.providerRetryMode,
+        inputModalities: active.modalities,
         progressCallback: async (msg) => bridge.emitEvent({ t: "notice", text: msg, tone: "info" }),
         hook,
         signal: controller.signal,

@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { buildMessages } from "../agent/context.js";
+import { buildMessages, type MediaInput } from "../agent/context.js";
 import { recordTurnUsage } from "../agent/usage.js";
 import { getSessionUsage, formatUsageSummary } from "../agent/usage.js";
 import { EMPTY_FINAL_RESPONSE_MESSAGE } from "../utils/runtime.js";
@@ -188,12 +188,19 @@ function safeStringEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-function extractText(msg: ChatMessage): string {
-  if (typeof msg.content === "string") return msg.content;
-  return msg.content
-    .filter((p) => p.type === "text")
-    .map((p) => p.text ?? "")
-    .join(" ");
+function parseUserContent(msg: ChatMessage): { text: string; media: MediaInput[] } {
+  if (typeof msg.content === "string") return { text: msg.content, media: [] };
+  const texts: string[] = [];
+  const media: MediaInput[] = [];
+  for (const part of msg.content) {
+    if (typeof part !== "object" || part === null) continue;
+    if (part.type === "text") {
+      if (part.text) texts.push(part.text);
+    } else if (part.type === "image_url" && part.image_url?.url) {
+      media.push({ type: "image_url", image_url: { url: part.image_url.url } });
+    }
+  }
+  return { text: texts.join(" "), media };
 }
 
 function resolveSessionKey(body: { session_id?: string }): string {
@@ -259,8 +266,8 @@ async function handleChatCompletions(
     return errorResponse(400, "At least one user message is required");
   }
   const lastUser = userMessages[userMessages.length - 1]!;
-  const userContent = extractText(lastUser);
-  if (!userContent.trim()) {
+  const { text: userContent, media: userMedia } = parseUserContent(lastUser);
+  if (!userContent.trim() && userMedia.length === 0) {
     return errorResponse(400, "User message content must not be empty");
   }
 
@@ -278,6 +285,7 @@ async function handleChatCompletions(
   if (body.stream) {
     return handleStreamingChat(
       userContent,
+      userMedia,
       sessionKey,
       opts,
       runner,
@@ -302,6 +310,7 @@ async function handleChatCompletions(
   const runOnce = () =>
     runTurn(
       userContent,
+      userMedia,
       sessionKey,
       runner,
       sessions,
@@ -343,6 +352,7 @@ async function handleChatCompletions(
 
 async function handleStreamingChat(
   userContent: string,
+  userMedia: MediaInput[],
   sessionKey: string,
   opts: ApiServerOpts,
   runner: AgentRunner,
@@ -383,8 +393,10 @@ async function handleStreamingChat(
             history,
             currentMessage: userContent,
             systemPrompt,
+            media: userMedia.length > 0 ? userMedia : null,
             channel: API_CHANNEL,
             chatId: API_CHAT_ID,
+            modalities: runSpec.inputModalities,
           });
 
           const result = await runner.run({
@@ -405,7 +417,11 @@ async function handleStreamingChat(
           // Persist full turn (fix: include all runner messages, not just text)
           const finalText = text || EMPTY_FINAL_RESPONSE_MESSAGE;
           const now = new Date().toISOString();
-          session.addMessage("user", userContent);
+          if (userMedia.length > 0) {
+            session.addMessage("user", userContent, { media: userMedia });
+          } else {
+            session.addMessage("user", userContent);
+          }
           const newMsgs = result.messages.slice(messages.length);
           if (newMsgs.length > 0) {
             session.addMessages(newMsgs as Record<string, unknown>[], now);
@@ -456,6 +472,7 @@ async function handleStreamingChat(
 
 async function runTurn(
   userContent: string,
+  userMedia: MediaInput[],
   sessionKey: string,
   runner: AgentRunner,
   sessions: SessionManager,
@@ -473,8 +490,10 @@ async function runTurn(
     history,
     currentMessage: userContent,
     systemPrompt,
+    media: userMedia.length > 0 ? userMedia : null,
     channel: API_CHANNEL,
     chatId: API_CHAT_ID,
+    modalities: runSpec.inputModalities,
   });
 
   const result = await runner.run({
@@ -506,7 +525,11 @@ async function runTurn(
   // tool results) so the model sees its own tool results on the next turn.
   const finalText = text || EMPTY_FINAL_RESPONSE_MESSAGE;
   const now = new Date().toISOString();
-  session.addMessage("user", userContent);
+  if (userMedia.length > 0) {
+    session.addMessage("user", userContent, { media: userMedia });
+  } else {
+    session.addMessage("user", userContent);
+  }
 
   const newMsgs = result.messages.slice(messages.length);
   if (newMsgs.length > 0) {

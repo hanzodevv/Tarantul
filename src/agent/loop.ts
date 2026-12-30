@@ -165,6 +165,7 @@ export class AgentLoop {
       channel: spec.channel,
       chatId: spec.chatId,
       timezone: this.timezone,
+      modalities: this.runSpec.inputModalities,
     });
 
     // Route the CronTool at this session before the model can call it.
@@ -193,8 +194,12 @@ export class AgentLoop {
       if (this.cronTool) this.cronTool.setCronContext(false);
     }
 
-    // Persist the exchange.
-    session.addMessage("user", spec.userMessage);
+    // Persist the exchange (media paths stay lazy refs, expanded on replay).
+    if (spec.media?.length) {
+      session.addMessage("user", spec.userMessage, { media: [...spec.media] });
+    } else {
+      session.addMessage("user", spec.userMessage);
+    }
     if (result.finalContent) session.addMessage("assistant", result.finalContent);
     recordTurnUsage(session, result.usage, this.runSpec.model);
     await this.sessions.save(session);

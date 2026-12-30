@@ -1,4 +1,5 @@
 import { reasoningDetailsText } from "../../providers/base.js";
+import { imagePlaceholder } from "../../utils/images.js";
 import type { ReplayEntry, ReplayTool } from "./types.js";
 
 /**
@@ -38,7 +39,7 @@ export function toolContentText(value: unknown): string {
   if (typeof value === "string") return value.length > 0 ? value : "(empty)";
   if (Array.isArray(value)) {
     const parts: string[] = [];
-    let onlyText = value.length > 0;
+    let readable = value.length > 0;
     for (const item of value) {
       if (typeof item === "string") {
         parts.push(item);
@@ -50,11 +51,26 @@ export function toolContentText(value: unknown): string {
           parts.push(block["text"]);
           continue;
         }
+        if (
+          block["type"] === "lazy_image" ||
+          block["type"] === "image_url" ||
+          block["type"] === "image"
+        ) {
+          const meta = block["_meta"] as Record<string, unknown> | undefined;
+          const path =
+            typeof block["path"] === "string"
+              ? block["path"]
+              : typeof meta?.["path"] === "string"
+                ? meta["path"]
+                : undefined;
+          parts.push(imagePlaceholder(path));
+          continue;
+        }
       }
-      onlyText = false;
+      readable = false;
       break;
     }
-    if (onlyText) return parts.join("\n") || "(empty)";
+    if (readable) return parts.join("\n") || "(empty)";
   }
   try {
     return JSON.stringify(value, null, 2) ?? String(value);
