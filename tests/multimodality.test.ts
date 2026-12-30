@@ -14,9 +14,13 @@ import type { ApiServerOpts } from "../src/api/types.js";
 import {
   MAX_CHANNEL_MEDIA_BYTES,
   downloadChannelImage,
+  downloadChannelMedia,
   saveChannelImage,
+  saveChannelMedia,
+  saveChannelVideo,
 } from "../src/channels/media.js";
-import { LLMProvider } from "../src/providers/base.js";
+import { toolContentText } from "../src/cli/tui/replay.js";
+import { LLMProvider, stripMediaContent } from "../src/providers/base.js";
 import type { ChatOptions, LLMResponse } from "../src/providers/base.js";
 import { Session, SessionManager } from "../src/session/manager.js";
 import {
@@ -29,6 +33,7 @@ import {
   stripImageBlocks,
 } from "../src/utils/images.js";
 import { estimateMessageTokens } from "../src/utils/tokens.js";
+import { VIDEO_TOKEN_ESTIMATE, detectVideoMime, videoPlaceholder } from "../src/utils/video.js";
 
 const PNG_BYTES = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -47,6 +52,28 @@ const WAV_BYTES = Buffer.concat([
   Buffer.from("WAVE"),
   Buffer.alloc(8),
 ]);
+const MP4_BYTES = Buffer.concat([
+  Buffer.from([0x00, 0x00, 0x00, 0x18]),
+  Buffer.from("ftypisom"),
+  Buffer.alloc(16),
+]);
+const MOV_BYTES = Buffer.concat([
+  Buffer.from([0x00, 0x00, 0x00, 0x14]),
+  Buffer.from("ftypqt  "),
+  Buffer.alloc(8),
+]);
+const WEBM_BYTES = Buffer.concat([
+  Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+  Buffer.alloc(20),
+  Buffer.from("webm"),
+  Buffer.alloc(8),
+]);
+const AVI_BYTES = Buffer.concat([
+  Buffer.from("RIFF"),
+  Buffer.alloc(4),
+  Buffer.from("AVI "),
+  Buffer.alloc(8),
+]);
 
 const dirs: string[] = [];
 function makeTmpDir(): string {
@@ -58,6 +85,12 @@ function makeTmpDir(): string {
 function writePng(dir: string, name = "photo.png"): string {
   const fp = join(dir, name);
   writeFileSync(fp, PNG_BYTES);
+  return fp;
+}
+
+function writeMp4(dir: string, name = "clip.mp4"): string {
+  const fp = join(dir, name);
+  writeFileSync(fp, MP4_BYTES);
   return fp;
 }
 
@@ -352,13 +385,16 @@ describe("WebFetchTool images", () => {
 class CaptureProvider extends LLMProvider {
   calls: Record<string, unknown>[][] = [];
   private first = true;
+  constructor(private readonly toolName = "image_tool") {
+    super();
+  }
   override async chat(opts: ChatOptions): Promise<LLMResponse> {
     this.calls.push(opts.messages);
     if (this.first) {
       this.first = false;
       return {
         content: null,
-        toolCalls: [{ id: "t1", name: "image_tool", arguments: {} }],
+        toolCalls: [{ id: "t1", name: this.toolName, arguments: {} }],
         finishReason: "tool_calls",
         usage: {},
       };
@@ -367,6 +403,13 @@ class CaptureProvider extends LLMProvider {
   }
   getDefaultModel(): string {
     return "mock";
+  }
+}
+
+class NoVideoProvider extends CaptureProvider {
+  override readonly supportsVideoInput = false;
+  constructor() {
+    super("video_tool");
   }
 }
 
@@ -379,6 +422,18 @@ class ImageTool extends Tool {
   }
   async execute(): Promise<unknown> {
     return [{ type: "lazy_image", path: this.path }];
+  }
+}
+
+class VideoTool extends Tool {
+  readonly name = "video_tool";
+  readonly description = "returns a lazy video";
+  readonly parameters = { type: "object", properties: {} };
+  constructor(private readonly path: string) {
+    super();
+  }
+  async execute(): Promise<unknown> {
+    return [{ type: "lazy_video", path: this.path }];
   }
 }
 
@@ -466,59 +521,59 @@ describe("Session media persistence", () => {
 // API image content parts
 // ---------------------------------------------------------------------------
 
-describe("API server image content parts", () => {
-  async function runApi(
-    inputModalities: AgentRunSpec["inputModalities"],
-    messages: Record<string, unknown>[],
-  ): Promise<{
-    status: number;
-    captured: Record<string, unknown>[] | null;
-    sessionMessages: Record<string, unknown>[];
-  }> {
-    const dir = makeTmpDir();
-    const sessions = new SessionManager(dir);
-    let captured: Record<string, unknown>[] | null = null;
-    const runner = {
-      run: async (spec: AgentRunSpec) => {
-        captured = spec.initialMessages;
-        return {
-          finalContent: "ok",
-          messages: [],
-          toolsUsed: [],
-          usage: {},
-          stopReason: "stop",
-          error: null,
-          toolEvents: [],
-        };
-      },
-    } as unknown as AgentRunner;
-    const opts: ApiServerOpts = {
-      host: "127.0.0.1",
-      port: 0,
-      timeoutSecs: 10,
-      modelName: "tarantul",
-    };
-    const server = new ApiServer(opts, runner, sessions, new ToolRegistry(), {
-      tools: new ToolRegistry(),
-      model: "tarantul",
-      maxIterations: 3,
-      maxToolResultChars: 4000,
-      inputModalities,
+async function runApi(
+  inputModalities: AgentRunSpec["inputModalities"],
+  messages: Record<string, unknown>[],
+): Promise<{
+  status: number;
+  captured: Record<string, unknown>[] | null;
+  sessionMessages: Record<string, unknown>[];
+}> {
+  const dir = makeTmpDir();
+  const sessions = new SessionManager(dir);
+  let captured: Record<string, unknown>[] | null = null;
+  const runner = {
+    run: async (spec: AgentRunSpec) => {
+      captured = spec.initialMessages;
+      return {
+        finalContent: "ok",
+        messages: [],
+        toolsUsed: [],
+        usage: {},
+        stopReason: "stop",
+        error: null,
+        toolEvents: [],
+      };
+    },
+  } as unknown as AgentRunner;
+  const opts: ApiServerOpts = {
+    host: "127.0.0.1",
+    port: 0,
+    timeoutSecs: 10,
+    modelName: "tarantul",
+  };
+  const server = new ApiServer(opts, runner, sessions, new ToolRegistry(), {
+    tools: new ToolRegistry(),
+    model: "tarantul",
+    maxIterations: 3,
+    maxToolResultChars: 4000,
+    inputModalities,
+  });
+  server.start();
+  try {
+    const res = await fetch(`${server.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "tarantul", messages }),
     });
-    server.start();
-    try {
-      const res = await fetch(`${server.url}/v1/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "tarantul", messages }),
-      });
-      const session = sessions.getOrCreate("api:default");
-      return { status: res.status, captured, sessionMessages: session.messages };
-    } finally {
-      server.stop();
-    }
+    const session = sessions.getOrCreate("api:default");
+    return { status: res.status, captured, sessionMessages: session.messages };
+  } finally {
+    server.stop();
   }
+}
 
+describe("API server image content parts", () => {
   const imageMessages = [
     {
       role: "user",
@@ -598,5 +653,380 @@ describe("channel image downloads", () => {
       fetchImpl: (async () => new Response("nope", { status: 404 })) as unknown as typeof fetch,
     });
     expect(failed).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Video utilities
+// ---------------------------------------------------------------------------
+
+describe("video utilities", () => {
+  it("detects common video containers and rejects non-video RIFF/WAV", () => {
+    expect(detectVideoMime(MP4_BYTES)).toBe("video/mp4");
+    expect(detectVideoMime(MOV_BYTES)).toBe("video/quicktime");
+    expect(detectVideoMime(WEBM_BYTES)).toBe("video/webm");
+    expect(detectVideoMime(AVI_BYTES)).toBe("video/x-msvideo");
+    expect(detectVideoMime(PNG_BYTES)).toBeNull();
+    expect(detectVideoMime(WAV_BYTES)).toBeNull();
+    expect(detectVideoMime(Buffer.from("plain text"))).toBeNull();
+  });
+
+  it("estimates video tokens with a fixed budget instead of base64 size", () => {
+    const huge = "A".repeat(200_000);
+    const msg = {
+      role: "user",
+      content: [
+        { type: "text", text: "describe" },
+        { type: "video_url", video_url: { url: `data:video/mp4;base64,${huge}` } },
+      ],
+    };
+    const tokens = estimateMessageTokens(msg);
+    expect(tokens).toBeGreaterThanOrEqual(VIDEO_TOKEN_ESTIMATE);
+    expect(tokens).toBeLessThan(VIDEO_TOKEN_ESTIMATE + 100);
+
+    const lazy = estimateMessageTokens({
+      role: "user",
+      content: [{ type: "lazy_video", path: "/tmp/a.mp4" }],
+    });
+    expect(lazy).toBeGreaterThanOrEqual(VIDEO_TOKEN_ESTIMATE);
+    expect(lazy).toBeLessThan(VIDEO_TOKEN_ESTIMATE + 100);
+  });
+
+  it("renders video blocks as placeholders in persisted tool output", () => {
+    expect(toolContentText([{ type: "lazy_video", path: "/tmp/a.mp4" }])).toBe(
+      "[video: /tmp/a.mp4]",
+    );
+    expect(
+      toolContentText([{ type: "video_url", video_url: { url: "data:video/mp4;base64,AAAA" } }]),
+    ).toBe("[video omitted]");
+  });
+
+  it("strips both image and video blocks in provider fallback", () => {
+    const msgs = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "look" },
+          { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+          { type: "video_url", video_url: { url: "data:video/mp4;base64,BBBB" } },
+        ],
+      },
+    ];
+    const stripped = stripMediaContent(msgs);
+    expect(stripped).not.toBeNull();
+    const content = stripped![0]!["content"] as Record<string, unknown>[];
+    expect(content[1]?.["text"]).toContain("[image omitted]");
+    expect(content[2]?.["text"]).toContain("[video omitted]");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildMessages video modality gating
+// ---------------------------------------------------------------------------
+
+describe("buildMessages video modality gating", () => {
+  it("attaches lazy video blocks when the model accepts video", () => {
+    const dir = makeTmpDir();
+    const fp = writeMp4(dir);
+    const msgs = buildMessages({
+      history: [],
+      currentMessage: "watch this",
+      systemPrompt: "sys",
+      media: [fp],
+      modalities: ["text", "video"],
+    });
+    const content = msgs[msgs.length - 1]!["content"] as unknown[];
+    expect(Array.isArray(content)).toBe(true);
+    expect(content).toContainEqual({ type: "lazy_video", path: fp });
+    expect(content).toContainEqual({ type: "text", text: "watch this" });
+  });
+
+  it("replaces videos with placeholders when video modality is missing", () => {
+    const dir = makeTmpDir();
+    const fp = writeMp4(dir);
+    const msgs = buildMessages({
+      history: [],
+      currentMessage: "watch this",
+      systemPrompt: "sys",
+      media: [fp],
+      modalities: ["text", "image"],
+    });
+    const content = String(msgs[msgs.length - 1]!["content"]);
+    expect(content).toContain(videoPlaceholder(fp, true));
+    expect(content).not.toContain("lazy_video");
+  });
+
+  it("handles mixed image + video media independently", () => {
+    const dir = makeTmpDir();
+    const img = writePng(dir);
+    const vid = writeMp4(dir);
+    const imgModel = buildMessages({
+      history: [],
+      currentMessage: "both",
+      systemPrompt: "sys",
+      media: [img, vid],
+      modalities: ["text", "image"],
+    });
+    const imgContent = imgModel[imgModel.length - 1]!["content"] as unknown[];
+    expect(imgContent).toContainEqual({ type: "lazy_image", path: img });
+    expect(JSON.stringify(imgContent)).toContain(videoPlaceholder(vid, true));
+
+    const videoModel = buildMessages({
+      history: [],
+      currentMessage: "both",
+      systemPrompt: "sys",
+      media: [img, vid],
+      modalities: ["text", "video"],
+    });
+    const videoContent = videoModel[videoModel.length - 1]!["content"] as unknown[];
+    expect(videoContent).toContainEqual({ type: "lazy_video", path: vid });
+    expect(JSON.stringify(videoContent)).toContain(imagePlaceholder(img, true));
+  });
+
+  it("handles inline video_url media and history expansion", () => {
+    const dir = makeTmpDir();
+    const vid = writeMp4(dir);
+    const videoInput = {
+      type: "video_url" as const,
+      video_url: { url: "data:video/mp4;base64,AAAA" },
+    };
+    const withVideo = buildMessages({
+      history: [],
+      currentMessage: "describe",
+      systemPrompt: "sys",
+      media: [videoInput],
+      modalities: ["text", "video"],
+    });
+    expect(withVideo[withVideo.length - 1]!["content"]).toContainEqual({
+      type: "lazy_video",
+      url: "data:video/mp4;base64,AAAA",
+    });
+
+    const withoutVideo = buildMessages({
+      history: [],
+      currentMessage: "describe",
+      systemPrompt: "sys",
+      media: [videoInput],
+      modalities: ["text"],
+    });
+    expect(String(withoutVideo[withoutVideo.length - 1]!["content"])).toContain(
+      "active model has no video input",
+    );
+
+    const history = [{ role: "user", content: "old", media: [vid] }];
+    const historyVision = buildMessages({
+      history,
+      currentMessage: "next",
+      systemPrompt: "sys",
+      modalities: ["text", "video"],
+    });
+    expect(historyVision[1]!["content"]).toContainEqual({ type: "lazy_video", path: vid });
+    expect("media" in historyVision[1]!).toBe(false);
+
+    const historyText = buildMessages({
+      history,
+      currentMessage: "next",
+      systemPrompt: "sys",
+      modalities: ["text"],
+    });
+    expect(String(historyText[1]!["content"])).toContain(videoPlaceholder(vid, true));
+  });
+});
+
+describe("SystemPromptCache video modalities", () => {
+  it("advertises video guidance only when video modality is enabled", () => {
+    const dir = makeTmpDir();
+    const cache = new SystemPromptCache(dir);
+    const videoOnly = cache.get("cli", "", "", "", ["read_file"], ["text", "video"]);
+    expect(videoOnly).toContain("native video content");
+    expect(videoOnly).not.toContain("native image content");
+
+    const both = cache.get("cli", "", "", "", ["read_file"], ["text", "image", "video"]);
+    expect(both).toContain("native image and video content");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tools — video
+// ---------------------------------------------------------------------------
+
+describe("ReadFileTool video", () => {
+  it("returns a lazy_video block for video-capable models", async () => {
+    const dir = makeTmpDir();
+    const fp = writeMp4(dir);
+    const tool = new ReadFileTool(null, null, null, null, true, true);
+    const result = (await tool.execute({ path: fp })) as Array<Record<string, unknown>>;
+    expect(result[0]).toEqual({ type: "lazy_video", path: fp });
+    expect(JSON.stringify(result)).not.toContain("base64");
+  });
+
+  it("returns a placeholder when video modality is disabled", async () => {
+    const dir = makeTmpDir();
+    const fp = writeMp4(dir);
+    const tool = new ReadFileTool(null, null, null, null, true, false);
+    const result = String(await tool.execute({ path: fp }));
+    expect(result).toContain(videoPlaceholder(fp, true));
+    expect(result).toContain("video/mp4");
+    expect(result).not.toContain("base64");
+  });
+});
+
+describe("WebFetchTool video", () => {
+  it("returns a lazy_video URL block when video is enabled", async () => {
+    globalThis.fetch = (async () =>
+      new Response(MP4_BYTES, {
+        status: 200,
+        headers: { "content-type": "video/mp4" },
+      })) as unknown as typeof fetch;
+    const tool = new WebFetchTool(null, true, true, true);
+    const result = (await tool.execute({ url: "http://127.0.0.1/clip.mp4" })) as Array<
+      Record<string, unknown>
+    >;
+    expect(result[0]).toEqual({
+      type: "lazy_video",
+      url: "http://127.0.0.1/clip.mp4",
+      path: "http://127.0.0.1/clip.mp4",
+    });
+  });
+
+  it("returns a placeholder for video-disabled models", async () => {
+    globalThis.fetch = (async () =>
+      new Response(MP4_BYTES, {
+        status: 200,
+        headers: { "content-type": "video/mp4" },
+      })) as unknown as typeof fetch;
+    const tool = new WebFetchTool(null, true, true, false);
+    const result = String(await tool.execute({ url: "http://127.0.0.1/clip.mp4" }));
+    expect(result).toContain("active model has no video input");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AgentRunner video modality gating
+// ---------------------------------------------------------------------------
+
+describe("AgentRunner video gating", () => {
+  it("materializes lazy videos only when the model accepts video", async () => {
+    const dir = makeTmpDir();
+    const fp = writeMp4(dir);
+    const registry = new ToolRegistry();
+    registry.register(new VideoTool(fp));
+    const provider = new CaptureProvider("video_tool");
+    const runner = new AgentRunner(provider);
+
+    const result = await runner.run(baseSpec(registry, ["text", "video"]));
+    const probe = JSON.stringify(provider.calls[1]);
+    expect(probe).toContain("data:video/mp4;base64,");
+    expect(probe).toContain('"type":"video_url"');
+    const storedTool = result.messages.find((m) => m["role"] === "tool");
+    expect(JSON.stringify(storedTool)).not.toContain("base64");
+    expect(JSON.stringify(storedTool)).toContain("lazy_video");
+  });
+
+  it("strips videos before sending to image-only or text-only models", async () => {
+    const dir = makeTmpDir();
+    const fp = writeMp4(dir);
+    const registry = new ToolRegistry();
+    registry.register(new VideoTool(fp));
+    const provider = new CaptureProvider("video_tool");
+    const runner = new AgentRunner(provider);
+
+    const result = await runner.run(baseSpec(registry, ["text", "image"]));
+    const sent = JSON.stringify(provider.calls[1]);
+    expect(sent).not.toContain("base64");
+    expect(sent).not.toContain("video_url");
+    expect(sent).toContain("active model has no video input");
+    const storedTool = result.messages.find((m) => m["role"] === "tool");
+    expect(JSON.stringify(storedTool)).not.toContain("lazy_video");
+  });
+
+  it("drops videos when the provider does not support video input", async () => {
+    const dir = makeTmpDir();
+    const fp = writeMp4(dir);
+    const registry = new ToolRegistry();
+    registry.register(new VideoTool(fp));
+    const provider = new NoVideoProvider();
+    const runner = new AgentRunner(provider);
+    await runner.run(baseSpec(registry, ["text", "video"]));
+    const sent = JSON.stringify(provider.calls[1]);
+    expect(sent).not.toContain("video_url");
+    expect(sent).toContain("active model has no video input");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// API video content parts
+// ---------------------------------------------------------------------------
+
+describe("API server video content parts", () => {
+  const videoMessages = [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "what happens?" },
+        { type: "video_url", video_url: { url: "data:video/mp4;base64,AAAA" } },
+      ],
+    },
+  ];
+
+  it("passes video_url parts to video models as lazy video blocks", async () => {
+    const out = await runApi(["text", "video"], videoMessages);
+    expect(out.status).toBe(200);
+    const last = out.captured![out.captured!.length - 1]!;
+    expect(last["content"]).toContainEqual({
+      type: "lazy_video",
+      url: "data:video/mp4;base64,AAAA",
+    });
+    const userMsg = out.sessionMessages.find((m) => m["role"] === "user");
+    expect(userMsg?.["media"]).toEqual([
+      { type: "video_url", video_url: { url: "data:video/mp4;base64,AAAA" } },
+    ]);
+  });
+
+  it("turns video_url parts into placeholders for image-only models", async () => {
+    const out = await runApi(["text", "image"], videoMessages);
+    expect(out.status).toBe(200);
+    const last = out.captured![out.captured!.length - 1]!;
+    const content = String(last["content"]);
+    expect(content).toContain("active model has no video input");
+    expect(content).not.toContain("video_url");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Channel video downloads
+// ---------------------------------------------------------------------------
+
+describe("channel video downloads", () => {
+  it("saves videos with video extensions and keeps image/video types separate", () => {
+    const dir = makeTmpDir();
+    const savedVideo = saveChannelVideo("telegram", MP4_BYTES, "clip.mov", dir);
+    expect(savedVideo).not.toBeNull();
+    expect(savedVideo!.endsWith(".mp4")).toBe(true);
+    expect(readFileSync(savedVideo!)).toEqual(MP4_BYTES);
+
+    expect(saveChannelVideo("telegram", PNG_BYTES, "photo.png", dir)).toBeNull();
+    expect(saveChannelMedia("discord", PNG_BYTES, "photo.png", dir)?.endsWith(".png")).toBe(true);
+    expect(saveChannelMedia("discord", MP4_BYTES, "clip.mp4", dir)?.endsWith(".mp4")).toBe(true);
+  });
+
+  it("downloads videos with kind validation", async () => {
+    const dir = makeTmpDir();
+    const saved = await downloadChannelMedia("discord", "https://files.example/clip.mp4", {
+      filename: "clip.mp4",
+      dir,
+      kind: "video",
+      fetchImpl: (async () => new Response(MP4_BYTES, { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(saved).not.toBeNull();
+    expect(saved!.endsWith(".mp4")).toBe(true);
+
+    const wrongKind = await downloadChannelMedia("discord", "https://files.example/clip.mp4", {
+      filename: "clip.mp4",
+      dir,
+      kind: "image",
+      fetchImpl: (async () => new Response(MP4_BYTES, { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(wrongKind).toBeNull();
   });
 });
