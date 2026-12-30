@@ -5,7 +5,7 @@ import {
   type SlackEventMiddlewareArgs,
 } from "@slack/bolt";
 import { logger } from "../utils/logger.js";
-import { downloadChannelImage } from "./media.js";
+import { downloadChannelMedia, isMediaFilename } from "./media.js";
 import { BaseChannel } from "./base.js";
 import type { MessageBus } from "../bus/queue.js";
 import type { OutboundMessage } from "../bus/events.js";
@@ -224,12 +224,12 @@ export class SlackChannel extends BaseChannel {
     const threadTs = await this._resolveThreadTs(ev, chatId);
     const sessionKey = threadTs ? `slack:${chatId}:${threadTs}` : null;
 
-    const media = await this._downloadSlackImages(ev, senderId);
+    const media = await this._downloadSlackMedia(ev, senderId);
     await this._react(chatId, ev["ts"] as string | undefined);
     await this._handleMessage({
       senderId,
       chatId,
-      content: text || (media.length > 0 ? "[image attached]" : ""),
+      content: text || (media.length > 0 ? "[media attached]" : ""),
       media,
       metadata: {
         slack: { event: ev, thread_ts: threadTs, channel_type: "channel" },
@@ -274,12 +274,12 @@ export class SlackChannel extends BaseChannel {
     const threadTs = await this._resolveThreadTs(event, chatId);
     const sessionKey = threadTs && channelType !== "im" ? `slack:${chatId}:${threadTs}` : null;
 
-    const media = await this._downloadSlackImages(event, senderId);
+    const media = await this._downloadSlackMedia(event, senderId);
     await this._react(chatId, event["ts"] as string | undefined);
     await this._handleMessage({
       senderId,
       chatId,
-      content: cleaned || (media.length > 0 ? "[image attached]" : ""),
+      content: cleaned || (media.length > 0 ? "[media attached]" : ""),
       media,
       metadata: {
         slack: { event, thread_ts: threadTs, channel_type: channelType },
@@ -294,7 +294,7 @@ export class SlackChannel extends BaseChannel {
   // Helpers
   // ---------------------------------------------------------------------------
 
-  private async _downloadSlackImages(
+  private async _downloadSlackMedia(
     event: Record<string, unknown>,
     senderId: string,
   ): Promise<string[]> {
@@ -309,13 +309,14 @@ export class SlackChannel extends BaseChannel {
       const file = raw as Record<string, unknown>;
       const mime = typeof file["mimetype"] === "string" ? file["mimetype"] : "";
       const name = typeof file["name"] === "string" ? file["name"] : "";
-      const looksImage = mime.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(name);
-      if (!looksImage) continue;
+      const looksMedia =
+        mime.startsWith("image/") || mime.startsWith("video/") || isMediaFilename(name);
+      if (!looksMedia) continue;
       const urlRaw = file["url_private_download"] ?? file["url_private"];
       if (typeof urlRaw !== "string" || !urlRaw) continue;
-      const saved = await downloadChannelImage("slack", urlRaw, {
+      const saved = await downloadChannelMedia("slack", urlRaw, {
         headers: { Authorization: `Bearer ${token}` },
-        filename: name || "image",
+        filename: name || "media",
       });
       if (saved) out.push(saved);
     }

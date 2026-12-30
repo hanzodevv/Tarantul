@@ -9,7 +9,12 @@ import {
   type ThreadChannel,
 } from "discord.js";
 import { logger } from "../utils/logger.js";
-import { MAX_CHANNEL_MEDIA_BYTES, downloadChannelImage } from "./media.js";
+import {
+  MAX_CHANNEL_MEDIA_BYTES,
+  MAX_CHANNEL_VIDEO_BYTES,
+  downloadChannelMedia,
+  isMediaFilename,
+} from "./media.js";
 import { BaseChannel } from "./base.js";
 import type { MessageBus } from "../bus/queue.js";
 import type { OutboundMessage } from "../bus/events.js";
@@ -179,16 +184,20 @@ export class DiscordChannel extends BaseChannel {
     const media: string[] = [];
     const allowed = this.isAllowed(senderId);
     for (const attachment of allowed ? message.attachments.values() : []) {
-      const name = attachment.name ?? "image";
+      const name = attachment.name ?? "media";
       const contentType = attachment.contentType ?? "";
-      const looksImage = contentType.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(name);
-      if (!looksImage) continue;
-      if (attachment.size && attachment.size > MAX_CHANNEL_MEDIA_BYTES) continue;
-      const saved = await downloadChannelImage("discord", attachment.url, { filename: name });
+      const isVideo =
+        contentType.startsWith("video/") ||
+        /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|flv|wmv|3g[2p]|ogv)$/i.test(name);
+      const looksMedia = contentType.startsWith("image/") || isVideo || isMediaFilename(name);
+      if (!looksMedia) continue;
+      const limit = isVideo ? MAX_CHANNEL_VIDEO_BYTES : MAX_CHANNEL_MEDIA_BYTES;
+      if (attachment.size && attachment.size > limit) continue;
+      const saved = await downloadChannelMedia("discord", attachment.url, { filename: name });
       if (saved) media.push(saved);
     }
 
-    const content = message.content || (media.length > 0 ? "[image attached]" : "[empty message]");
+    const content = message.content || (media.length > 0 ? "[media attached]" : "[empty message]");
     const metadata: Record<string, unknown> = {
       message_id: message.id,
       user_id: message.author.id,

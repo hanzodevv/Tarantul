@@ -1,7 +1,7 @@
 import { Bot, Context, InputFile } from "grammy";
 import type { Message, User } from "@grammyjs/types";
 import { logger } from "../utils/logger.js";
-import { downloadChannelImage } from "./media.js";
+import { downloadChannelMedia, isMediaFilename } from "./media.js";
 import { BaseChannel } from "./base.js";
 import type { MessageBus } from "../bus/queue.js";
 import type { OutboundMessage } from "../bus/events.js";
@@ -457,37 +457,45 @@ export class TelegramChannel extends BaseChannel {
     if (caption && !text) contentParts.push(caption);
 
     const media: string[] = [];
-    const allowed = this.isAllowed(senderId);
-    const photo = allowed ? msgAny["photo"] : undefined;
-    if (Array.isArray(photo) && photo.length > 0) {
-      const largest = photo[photo.length - 1] as Record<string, unknown>;
-      const fileId = typeof largest["file_id"] === "string" ? largest["file_id"] : undefined;
-      if (fileId) {
-        const saved = await this._downloadTelegramImage(
-          fileId,
-          typeof largest["file_unique_id"] === "string" ? largest["file_unique_id"] : undefined,
-        );
+    if (this.isAllowed(senderId)) {
+      const appendFile = async (obj: unknown): Promise<void> => {
+        if (typeof obj !== "object" || obj === null) return;
+        const rec = obj as Record<string, unknown>;
+        const fileId = typeof rec["file_id"] === "string" ? rec["file_id"] : undefined;
+        if (!fileId) return;
+        const fallback =
+          typeof rec["file_name"] === "string"
+            ? rec["file_name"]
+            : typeof rec["file_unique_id"] === "string"
+              ? rec["file_unique_id"]
+              : undefined;
+        const saved = await this._downloadTelegramMedia(fileId, fallback);
         if (saved) media.push(saved);
+      };
+
+      const photo = msgAny["photo"];
+      if (Array.isArray(photo) && photo.length > 0) {
+        await appendFile(photo[photo.length - 1]);
       }
-    }
-    const doc = allowed ? (msgAny["document"] as Record<string, unknown> | undefined) : undefined;
-    if (
-      doc &&
-      typeof doc["mime_type"] === "string" &&
-      (doc["mime_type"] as string).startsWith("image/")
-    ) {
-      const fileId = typeof doc["file_id"] === "string" ? doc["file_id"] : undefined;
-      if (fileId) {
-        const saved = await this._downloadTelegramImage(
-          fileId,
-          typeof doc["file_name"] === "string" ? doc["file_name"] : undefined,
-        );
-        if (saved) media.push(saved);
+
+      const doc = msgAny["document"] as Record<string, unknown> | undefined;
+      const docMime = typeof doc?.["mime_type"] === "string" ? (doc["mime_type"] as string) : "";
+      if (
+        doc &&
+        (docMime.startsWith("image/") ||
+          docMime.startsWith("video/") ||
+          isMediaFilename(String(doc["file_name"] ?? "")))
+      ) {
+        await appendFile(doc);
       }
+
+      await appendFile(msgAny["video"]);
+      await appendFile(msgAny["video_note"]);
+      await appendFile(msgAny["animation"]);
     }
 
     const content =
-      contentParts.join("\n") || (media.length > 0 ? "[image attached]" : "[empty message]");
+      contentParts.join("\n") || (media.length > 0 ? "[media attached]" : "[empty message]");
     const metadata: Record<string, unknown> = {
       message_id: message.message_id,
       user_id: user.id,
@@ -524,7 +532,7 @@ export class TelegramChannel extends BaseChannel {
     });
   }
 
-  private async _downloadTelegramImage(
+  private async _downloadTelegramMedia(
     fileId: string,
     fallbackName?: string,
   ): Promise<string | null> {
@@ -535,10 +543,10 @@ export class TelegramChannel extends BaseChannel {
       const file = await this._bot.api.getFile(fileId);
       if (!file.file_path) return null;
       const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
-      const filename = file.file_path.split("/").pop() ?? fallbackName ?? "image";
-      return await downloadChannelImage("telegram", url, { filename });
+      const filename = file.file_path.split("/").pop() ?? fallbackName ?? "media";
+      return await downloadChannelMedia("telegram", url, { filename });
     } catch (err) {
-      logger.warn({ err }, "Telegram image download failed");
+      logger.warn({ err }, "Telegram media download failed");
       return null;
     }
   }
