@@ -88,7 +88,7 @@ function mcpResultToToolOutput(result: McpCallToolResult): unknown {
   }
 
   const textParts: string[] = [];
-  const imageBlocks: unknown[] = [];
+  const mediaBlocks: unknown[] = [];
 
   for (const block of blocks) {
     const b = block as Record<string, unknown>;
@@ -98,16 +98,24 @@ function mcpResultToToolOutput(result: McpCallToolResult): unknown {
         break;
       case "image": {
         const mime = String(b["mimeType"] ?? "image/png");
-        imageBlocks.push({
+        mediaBlocks.push({
           type: "lazy_image",
           mime,
           data: String(b["data"] ?? ""),
         });
         break;
       }
+      case "video": {
+        const mime = String(b["mimeType"] ?? "video/mp4");
+        mediaBlocks.push({
+          type: "lazy_video",
+          mime,
+          data: String(b["data"] ?? ""),
+        });
+        break;
+      }
       case "audio":
-        // No native audio content-block convention in this codebase's
-        // provider message converters (only text/image_url) — describe it.
+        // Audio input is not part of the media pipeline yet — describe it.
         textParts.push(`[audio content, mimeType: ${String(b["mimeType"] ?? "unknown")}]`);
         break;
       case "resource": {
@@ -130,15 +138,15 @@ function mcpResultToToolOutput(result: McpCallToolResult): unknown {
   const text = textParts.join("\n").trim();
   const prefixed = result.isError && text && !text.startsWith("Error") ? `Error: ${text}` : text;
 
-  if (imageBlocks.length === 0) {
+  if (mediaBlocks.length === 0) {
     return prefixed || (result.isError ? "Error: MCP tool call failed" : "(no output)");
   }
 
-  // Mixed text + image content: return as a content-block array (lazy image
-  // blocks resolve to provider image_url blocks only when sent).
+  // Mixed text + media content: return as a content-block array (lazy media
+  // blocks resolve to provider URL blocks only when sent).
   const out: unknown[] = [];
   if (prefixed) out.push({ type: "text", text: prefixed });
-  out.push(...imageBlocks);
+  out.push(...mediaBlocks);
   return out;
 }
 

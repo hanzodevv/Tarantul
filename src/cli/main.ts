@@ -45,6 +45,7 @@ import { type Session, SessionManager } from "../session/manager.js";
 import { BUILTIN_SKILLS_DIR, SkillsLoader } from "../skills/index.js";
 import { setLogLevel } from "../utils/logger.js";
 import { modalitiesIncludeImage } from "../utils/images.js";
+import { modalitiesIncludeVideo } from "../utils/video.js";
 import { VERSION } from "../version.js";
 import {
   CLI_MEMORY_KEY,
@@ -231,6 +232,14 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
   let runner = new AgentRunner(provider);
   const sessions = new SessionManager(wsPath);
 
+  /** Active model modalities limited by provider API capabilities. */
+  const activeModalities = () => {
+    const modalities = resolveActiveModel(cfg).modalities;
+    return provider.supportsVideoInput
+      ? modalities
+      : modalities.filter((m) => m !== "video");
+  };
+
   // --- Permission registry (per-tool [Allow]/[Cancel] via API) ---
   const { PermissionRegistry } = await import("../api/permissions.js");
   const permissionRegistry = new PermissionRegistry();
@@ -247,8 +256,13 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
   const allowedDir = restrictWs ? wsPath : undefined;
   const extraRead = restrictWs ? [BUILTIN_SKILLS_DIR] : undefined;
   tools.register(
-    new ReadFileTool(wsPath, allowedDir, extraRead, askPermission, () =>
-      modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+    new ReadFileTool(
+      wsPath,
+      allowedDir,
+      extraRead,
+      askPermission,
+      () => modalitiesIncludeImage(activeModalities()),
+      () => modalitiesIncludeVideo(activeModalities()),
     ),
   );
   tools.register(new WriteFileTool(wsPath, allowedDir, null, askPermission));
@@ -266,8 +280,11 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
   }
   if (cfg.tools.web.enable) {
     tools.register(
-      new WebFetchTool(cfg.tools.web.proxy, cfg.tools.web.allowPrivateAddresses, () =>
-        modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+      new WebFetchTool(
+        cfg.tools.web.proxy,
+        cfg.tools.web.allowPrivateAddresses,
+        () => modalitiesIncludeImage(activeModalities()),
+        () => modalitiesIncludeVideo(activeModalities()),
       ),
     );
     tools.register(
@@ -314,7 +331,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
     contextWindowTokens: activeModel.contextWindowTokens,
     reasoningEffort: activeModel.reasoningEffort,
     providerRetryMode: activeModel.providerRetryMode,
-    inputModalities: activeModel.modalities,
+    inputModalities: activeModalities(),
   };
   const refreshRunSpec = (): void => {
     const active = resolveActiveModel(cfg);
@@ -326,7 +343,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
     runSpec.contextWindowTokens = active.contextWindowTokens;
     runSpec.reasoningEffort = active.reasoningEffort;
     runSpec.providerRetryMode = active.providerRetryMode;
-    runSpec.inputModalities = active.modalities;
+    runSpec.inputModalities = activeModalities();
   };
 
   // Skills + system prompt
@@ -343,7 +360,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
       skillsSummary,
       alwaysContent,
       tools.toolNames,
-      resolveActiveModel(cfg).modalities,
+      activeModalities(),
     );
   };
 
@@ -372,7 +389,7 @@ async function cmdServe(args: ParsedArgs): Promise<void> {
         channel: o.channel ?? null,
         chatId: o.chatId ?? null,
         timezone: cfg.agents.defaults.timezone,
-        modalities: resolveActiveModel(cfg).modalities,
+        modalities: activeModalities(),
       }),
     getToolDefinitions: () => tools.getDefinitions(),
     ...(memoryService ? { onConsolidated: (key: string) => memoryService?.reindex(key) } : {}),
@@ -519,6 +536,14 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   // picks up the change on the next turn without a restart.
   let provider = createProvider(cfg);
 
+  /** Active model modalities limited by provider API capabilities. */
+  const activeModalities = () => {
+    const modalities = resolveActiveModel(cfg).modalities;
+    return provider.supportsVideoInput
+      ? modalities
+      : modalities.filter((m) => m !== "video");
+  };
+
   // Session manager
   const sessions = new SessionManager(wsPath);
 
@@ -550,8 +575,13 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   const allowedDir = restrictWs ? wsPath : undefined;
   const extraRead = restrictWs ? [BUILTIN_SKILLS_DIR] : undefined;
   tools.register(
-    new ReadFileTool(wsPath, allowedDir, extraRead, askPermission, () =>
-      modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+    new ReadFileTool(
+      wsPath,
+      allowedDir,
+      extraRead,
+      askPermission,
+      () => modalitiesIncludeImage(activeModalities()),
+      () => modalitiesIncludeVideo(activeModalities()),
     ),
   );
   tools.register(new WriteFileTool(wsPath, allowedDir, null, askPermission));
@@ -569,8 +599,11 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
   }
   if (cfg.tools.web.enable) {
     tools.register(
-      new WebFetchTool(cfg.tools.web.proxy, cfg.tools.web.allowPrivateAddresses, () =>
-        modalitiesIncludeImage(resolveActiveModel(cfg).modalities),
+      new WebFetchTool(
+        cfg.tools.web.proxy,
+        cfg.tools.web.allowPrivateAddresses,
+        () => modalitiesIncludeImage(activeModalities()),
+        () => modalitiesIncludeVideo(activeModalities()),
       ),
     );
     // web_search is always available — the default provider (DuckDuckGo) needs
@@ -618,7 +651,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       skillsSummary,
       alwaysContent,
       tools.toolNames,
-      resolveActiveModel(cfg).modalities,
+      activeModalities(),
     );
   }
 
@@ -652,7 +685,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       systemPrompt: getSystemPrompt(CLI_MEMORY_KEY),
       channel: "cli",
       chatId: "direct",
-      modalities: active.modalities,
+      modalities: activeModalities(),
     });
 
     const result = await runner.run({
@@ -666,7 +699,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
       contextWindowTokens: active.contextWindowTokens,
       reasoningEffort: active.reasoningEffort,
       providerRetryMode: active.providerRetryMode,
-      inputModalities: active.modalities,
+      inputModalities: activeModalities(),
       progressCallback: async (msg: string) => printProgress(msg),
     });
 
@@ -747,7 +780,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         systemPrompt: getSystemPrompt(CLI_MEMORY_KEY),
         channel: "cli",
         chatId: "direct",
-        modalities: active.modalities,
+        modalities: activeModalities(),
       });
 
       const hook = new TuiHook(bridge, cfg.agents.defaults.model);
@@ -762,7 +795,7 @@ async function cmdAgent(args: ParsedArgs): Promise<void> {
         contextWindowTokens: active.contextWindowTokens,
         reasoningEffort: active.reasoningEffort,
         providerRetryMode: active.providerRetryMode,
-        inputModalities: active.modalities,
+        inputModalities: activeModalities(),
         progressCallback: async (msg) => bridge.emitEvent({ t: "notice", text: msg, tone: "info" }),
         hook,
         signal: controller.signal,

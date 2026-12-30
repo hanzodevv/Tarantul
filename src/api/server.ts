@@ -198,6 +198,8 @@ function parseUserContent(msg: ChatMessage): { text: string; media: MediaInput[]
       if (part.text) texts.push(part.text);
     } else if (part.type === "image_url" && part.image_url?.url) {
       media.push({ type: "image_url", image_url: { url: part.image_url.url } });
+    } else if (part.type === "video_url" && part.video_url?.url) {
+      media.push({ type: "video_url", video_url: { url: part.video_url.url } });
     }
   }
   return { text: texts.join(" "), media };

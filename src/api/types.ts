@@ -2,6 +2,7 @@ export interface ContentPart {
   type: "text" | "image_url" | string;
   text?: string;
   image_url?: { url: string };
+  video_url?: { url: string };
 }
 
 export interface ChatMessage {

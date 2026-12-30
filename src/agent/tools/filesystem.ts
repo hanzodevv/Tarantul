@@ -12,7 +12,9 @@ import {
 import { resolve, join, relative, basename, dirname } from "node:path";
 import { homedir } from "node:os";
 import { Tool, type AskPermission } from "./base.js";
-import { detectImageMime, imagePlaceholder } from "../../utils/images.js";
+import { imagePlaceholder } from "../../utils/images.js";
+import { detectMediaMime } from "../../utils/media.js";
+import { videoPlaceholder } from "../../utils/video.js";
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -107,6 +109,7 @@ export type SupportsImages = boolean | (() => boolean);
 
 export class ReadFileTool extends FsTool {
   private readonly supportsImages: SupportsImages;
+  private readonly supportsVideos: SupportsImages;
 
   constructor(
     workspace?: string | null,
@@ -114,13 +117,19 @@ export class ReadFileTool extends FsTool {
     extraAllowedDirs?: string[] | null,
     askPermission?: AskPermission | null,
     supportsImages: SupportsImages = true,
+    supportsVideos: SupportsImages = true,
   ) {
     super(workspace, allowedDir, extraAllowedDirs, askPermission);
     this.supportsImages = supportsImages;
+    this.supportsVideos = supportsVideos;
   }
 
   private get imagesEnabled(): boolean {
     return typeof this.supportsImages === "function" ? this.supportsImages() : this.supportsImages;
+  }
+
+  private get videosEnabled(): boolean {
+    return typeof this.supportsVideos === "function" ? this.supportsVideos() : this.supportsVideos;
   }
 
   override readonly name = "read_file";
@@ -163,12 +172,18 @@ export class ReadFileTool extends FsTool {
       const size = statSync(fp).size;
       if (!size) return `(Empty file: ${path})`;
 
-      // Image detection from magic bytes only — don't load/encode the whole
-      // file unless the active model actually accepts image input.
-      const mime = detectFileImageMime(fp);
-      if (mime) {
+      // Media detection from magic bytes only — don't load/encode the whole
+      // file unless the active model actually accepts that media input.
+      const media = detectFileMedia(fp);
+      if (media) {
+        if (media.kind === "video") {
+          if (!this.videosEnabled) {
+            return `${videoPlaceholder(fp, true)} (${media.mime}, ${size} bytes)`;
+          }
+          return [{ type: "lazy_video", path: fp }];
+        }
         if (!this.imagesEnabled) {
-          return `${imagePlaceholder(fp, true)} (${mime}, ${size} bytes)`;
+          return `${imagePlaceholder(fp, true)} (${media.mime}, ${size} bytes)`;
         }
         return [{ type: "lazy_image", path: fp }];
       }
@@ -471,16 +486,16 @@ function collectRecursive(
 }
 
 // ---------------------------------------------------------------------------
-// Image detection helper (shared magic-byte detection)
+// Media detection helper (shared magic-byte detection)
 // ---------------------------------------------------------------------------
 
-function detectFileImageMime(fp: string): string | null {
+function detectFileMedia(fp: string): { kind: "image" | "video"; mime: string } | null {
   let fd: number | null = null;
   try {
     fd = openSync(fp, "r");
-    const head = Buffer.alloc(16);
+    const head = Buffer.alloc(64);
     const bytesRead = readSync(fd, head, 0, head.length, 0);
-    return detectImageMime(head.subarray(0, bytesRead));
+    return detectMediaMime(head.subarray(0, bytesRead));
   } catch {
     return null;
   } finally {

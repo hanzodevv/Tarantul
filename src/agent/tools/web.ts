@@ -12,6 +12,7 @@ import { extractReadable } from "./html.js";
 import { type SearchProvider, createSearchProvider } from "./search-providers.js";
 import { checkHostname } from "./ssrf.js";
 import { imagePlaceholder } from "../../utils/images.js";
+import { videoPlaceholder } from "../../utils/video.js";
 
 const MAX_FETCH_BYTES = 2_000_000;
 const MAX_OUTPUT_CHARS = 20_000;
@@ -66,8 +67,8 @@ export class WebFetchTool extends Tool {
   }
   override readonly description =
     "Fetch a URL (http/https) and scrape its main content as readable Markdown " +
-    "(title, headings, links, and lists preserved). Handles HTML, plain text, and " +
-    "JSON. Images and other binary content are not supported.";
+    "(title, headings, links, and lists preserved). Handles HTML, plain text, JSON, " +
+    "images, and videos.";
 
   readonly parameters = {
     type: "object",
@@ -91,12 +92,17 @@ export class WebFetchTool extends Tool {
     private readonly proxy: string | null = null,
     private readonly allowPrivate = false,
     private readonly supportsImages: boolean | (() => boolean) = true,
+    private readonly supportsVideos: boolean | (() => boolean) = true,
   ) {
     super();
   }
 
   private get imagesEnabled(): boolean {
     return typeof this.supportsImages === "function" ? this.supportsImages() : this.supportsImages;
+  }
+
+  private get videosEnabled(): boolean {
+    return typeof this.supportsVideos === "function" ? this.supportsVideos() : this.supportsVideos;
   }
 
   async execute(params: Record<string, unknown>): Promise<unknown> {
@@ -144,7 +150,17 @@ export class WebFetchTool extends Tool {
       }
 
       const contentType = response.headers.get("content-type") ?? "";
-      if (contentType.toLowerCase().startsWith("image/")) {
+      const contentTypeLower = contentType.toLowerCase();
+      if (contentTypeLower.startsWith("video/")) {
+        if (!this.videosEnabled) {
+          await response.body?.cancel().catch(() => {});
+          return `${videoPlaceholder(parsed.toString(), true)} (${contentType})`;
+        }
+        // Let the provider fetch the video URL directly — no base64 round-trip.
+        await response.body?.cancel().catch(() => {});
+        return [{ type: "lazy_video", url: parsed.toString(), path: parsed.toString() }];
+      }
+      if (contentTypeLower.startsWith("image/")) {
         if (!this.imagesEnabled) {
           await response.body?.cancel().catch(() => {});
           return `${imagePlaceholder(parsed.toString(), true)} (${contentType})`;
@@ -160,7 +176,7 @@ export class WebFetchTool extends Tool {
         return truncate(body, maxChars);
       }
       if (contentType && !contentType.includes("html") && !contentType.includes("text")) {
-        return `Error: unsupported content-type '${contentType}' for web_fetch (expected HTML, text, or JSON)`;
+        return `Error: unsupported content-type '${contentType}' for web_fetch (expected HTML, text, JSON, image, or video)`;
       }
 
       // Plain text (non-HTML): return as-is; HTML: scrape to Markdown.

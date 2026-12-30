@@ -1,5 +1,6 @@
 import { reasoningDetailsText } from "../../providers/base.js";
 import { imagePlaceholder } from "../../utils/images.js";
+import { videoPlaceholder } from "../../utils/video.js";
 import type { ReplayEntry, ReplayTool } from "./types.js";
 
 /**
@@ -54,7 +55,10 @@ export function toolContentText(value: unknown): string {
         if (
           block["type"] === "lazy_image" ||
           block["type"] === "image_url" ||
-          block["type"] === "image"
+          block["type"] === "image" ||
+          block["type"] === "lazy_video" ||
+          block["type"] === "video_url" ||
+          block["type"] === "video"
         ) {
           const meta = block["_meta"] as Record<string, unknown> | undefined;
           const path =
@@ -63,7 +67,11 @@ export function toolContentText(value: unknown): string {
               : typeof meta?.["path"] === "string"
                 ? meta["path"]
                 : undefined;
-          parts.push(imagePlaceholder(path));
+          const isVideo =
+            block["type"] === "lazy_video" ||
+            block["type"] === "video_url" ||
+            block["type"] === "video";
+          parts.push(isVideo ? videoPlaceholder(path) : imagePlaceholder(path));
           continue;
         }
       }
