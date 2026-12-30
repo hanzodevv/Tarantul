@@ -12,6 +12,7 @@ export {
   sanitizeEmptyContent,
   sanitizeRequestMessages,
   stripImageContent,
+  stripMediaContent,
   toolCallToOpenAI,
   hasToolCalls,
   DEFAULT_GENERATION,

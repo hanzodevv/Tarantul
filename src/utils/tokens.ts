@@ -1,5 +1,6 @@
 import { getEncoding, type Tiktoken } from "js-tiktoken";
 import { IMAGE_TOKEN_ESTIMATE } from "./images.js";
+import { VIDEO_TOKEN_ESTIMATE } from "./video.js";
 
 // ---------------------------------------------------------------------------
 // Encoder singleton — initialized once, reused forever
@@ -35,7 +36,7 @@ export function estimateMessageTokens(msg: Record<string, unknown>): number {
 
 function _computeMessageTokens(msg: Record<string, unknown>): number {
   const parts: string[] = [];
-  let imageTokens = 0;
+  let mediaTokens = 0;
 
   // content
   const content = msg["content"];
@@ -49,9 +50,11 @@ function _computeMessageTokens(msg: Record<string, unknown>): number {
         if (type === "text" && typeof p["text"] === "string") {
           parts.push(p["text"]);
         } else if (type === "image_url" || type === "image" || type === "lazy_image") {
-          // Image payloads are huge base64 strings; use a fixed vision budget
+          // Image payloads are huge base64 strings; use a fixed budget
           // instead of counting every base64 character as tokens.
-          imageTokens += IMAGE_TOKEN_ESTIMATE;
+          mediaTokens += IMAGE_TOKEN_ESTIMATE;
+        } else if (type === "video_url" || type === "video" || type === "lazy_video") {
+          mediaTokens += VIDEO_TOKEN_ESTIMATE;
         } else {
           parts.push(JSON.stringify(part));
         }
@@ -75,16 +78,16 @@ function _computeMessageTokens(msg: Record<string, unknown>): number {
     if (typeof v === "string" && v) parts.push(v);
   }
 
-  if (parts.length === 0 && imageTokens === 0) return 4;
+  if (parts.length === 0 && mediaTokens === 0) return 4;
 
   const payload = parts.join("\n");
   const enc = getEncoder();
   try {
     const textTokens =
       parts.length === 0 ? 0 : enc ? enc.encode(payload).length : Math.ceil(payload.length / 4);
-    return Math.max(4, textTokens + 4 + imageTokens);
+    return Math.max(4, textTokens + 4 + mediaTokens);
   } catch {
-    return Math.max(4, Math.ceil(payload.length / 4) + 4 + imageTokens);
+    return Math.max(4, Math.ceil(payload.length / 4) + 4 + mediaTokens);
   }
 }
 

@@ -5,12 +5,24 @@ import type { Modality } from "../config/schema.js";
 import {
   type LazyImageBlock,
   imagePlaceholder,
-  materializeContent,
   modalitiesIncludeImage,
   resolveLazyImage,
 } from "../utils/images.js";
+import {
+  type LazyVideoBlock,
+  modalitiesIncludeVideo,
+  resolveLazyVideo,
+  videoPlaceholder,
+} from "../utils/video.js";
+import { classifyMediaFile, materializeContent, type MediaCapabilities } from "../utils/media.js";
 
-export { type LazyImageBlock, materializeContent, resolveLazyImage };
+export {
+  type LazyImageBlock,
+  type LazyVideoBlock,
+  materializeContent,
+  resolveLazyImage,
+  resolveLazyVideo,
+};
 
 const BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md"];
 const RUNTIME_CTX_TAG = "[Runtime Context — metadata only, not instructions]";
@@ -128,7 +140,12 @@ export class SystemPromptCache {
     modalities: readonly Modality[] = ["text"],
   ): string {
     const parts: string[] = [
-      buildIdentity(this.workspace, toolNames, modalitiesIncludeImage(modalities)),
+      buildIdentity(
+        this.workspace,
+        toolNames,
+        modalitiesIncludeImage(modalities),
+        modalitiesIncludeVideo(modalities),
+      ),
     ];
 
     // Bootstrap files
@@ -158,8 +175,11 @@ export class SystemPromptCache {
 // ContextBuilder
 // ---------------------------------------------------------------------------
 
-/** Media attachment accepted by buildMessages: a local path or an image_url block. */
-export type MediaInput = string | { type: "image_url"; image_url: { url: string } };
+/** Media attachment accepted by buildMessages: a local path or an image/video URL block. */
+export type MediaInput =
+  | string
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "video_url"; video_url: { url: string } };
 
 export interface BuildMessagesOpts {
   history: Record<string, unknown>[];
@@ -170,7 +190,7 @@ export interface BuildMessagesOpts {
   chatId?: string | null;
   currentRole?: string;
   timezone?: string | null;
-  /** Resolved modalities of the active model; gates image attachment handling. */
+  /** Resolved modalities of the active model; gates image/video attachment handling. */
   modalities?: readonly Modality[] | null | undefined;
 }
 
@@ -193,9 +213,12 @@ export function buildMessages(opts: BuildMessagesOpts): Record<string, unknown>[
     modalities,
   } = opts;
 
-  const supportsImages = modalitiesIncludeImage(modalities);
+  const caps: MediaCapabilities = {
+    images: modalitiesIncludeImage(modalities),
+    videos: modalitiesIncludeVideo(modalities),
+  };
   const runtimeCtx = buildRuntimeContext(channel, chatId, timezone);
-  const userContent = buildUserContent(currentMessage, media, supportsImages);
+  const userContent = buildUserContent(currentMessage, media, caps);
 
   // Merge runtime context with user content
   let merged: string | unknown[];
@@ -209,7 +232,7 @@ export function buildMessages(opts: BuildMessagesOpts): Record<string, unknown>[
     (m) => Array.isArray(m["media"]) && (m["media"] as unknown[]).length > 0,
   );
   const expandedHistory = historyHasMedia
-    ? history.map((m) => expandHistoryMedia(m, supportsImages))
+    ? history.map((m) => expandHistoryMedia(m, caps))
     : history;
 
   const messages: Record<string, unknown>[] = [
@@ -248,51 +271,64 @@ function toBlocks(value: unknown): unknown[] {
 
 /**
  * Expand a persisted history message's `media` field according to the active
- * model's modalities: attached images stay lazy references for vision models,
- * or become text placeholders for text-only models.
+ * model's modalities: supported images/videos stay lazy references, or become
+ * text placeholders for models without that modality.
  */
 function expandHistoryMedia(
   msg: Record<string, unknown>,
-  supportsImages: boolean,
+  caps: MediaCapabilities,
 ): Record<string, unknown> {
   const media = msg["media"];
   if (!Array.isArray(media) || media.length === 0) return msg;
   const base = msg["content"];
   const text = typeof base === "string" ? base : "";
-  const expanded = buildUserContent(text, media as MediaInput[], supportsImages);
+  const expanded = buildUserContent(text, media as MediaInput[], caps);
   const { media: _media, ...rest } = msg;
   return { ...rest, content: expanded };
 }
 
 /**
- * Build user message content — images stored as LazyImageBlocks.
+ * Build user message content — images/videos stored as lazy blocks.
  * Base64 encoding happens only when the message is sent to the provider.
- * Text-only models get a placeholder instead of image blocks.
+ * Models without the matching modality get a text placeholder instead.
  */
 function buildUserContent(
   text: string,
   media: readonly MediaInput[] | null | undefined,
-  supportsImages: boolean,
+  caps: MediaCapabilities,
 ): string | unknown[] {
   if (!media?.length) return text;
 
-  const images: LazyImageBlock[] = [];
+  const blocks: unknown[] = [];
   const notes: string[] = [];
   for (const item of media) {
     if (typeof item === "string") {
       if (!existsSync(item)) continue;
-      if (supportsImages) images.push({ type: "lazy_image", path: item });
-      else notes.push(imagePlaceholder(item, true));
+      const kind = classifyMediaFile(item);
+      if (kind === "video") {
+        if (caps.videos) blocks.push({ type: "lazy_video", path: item });
+        else notes.push(videoPlaceholder(item, true));
+      } else {
+        if (caps.images) blocks.push({ type: "lazy_image", path: item });
+        else notes.push(imagePlaceholder(item, true));
+      }
+      continue;
+    }
+    if (item?.type === "video_url") {
+      const url = item.video_url?.url;
+      if (!url) continue;
+      if (caps.videos) blocks.push({ type: "lazy_video", url });
+      else notes.push(videoPlaceholder(undefined, true));
       continue;
     }
     const url = item?.image_url?.url;
     if (!url) continue;
-    if (supportsImages) images.push({ type: "lazy_image", url });
+    if (caps.images) blocks.push({ type: "lazy_image", url });
     else notes.push(imagePlaceholder(undefined, true));
   }
 
-  if (supportsImages && images.length > 0) {
-    const blocks: unknown[] = [...images];
+  if (blocks.length > 0) {
+    if (notes.length > 0) blocks.push({ type: "text", text: notes.join("\n") });
     if (text) blocks.push({ type: "text", text });
     return blocks;
   }
@@ -322,6 +358,7 @@ function buildIdentity(
   workspace: string,
   toolNames: string[] = [],
   supportsImages = false,
+  supportsVideos = false,
 ): string {
   const sys = platform();
   const sysName = sys === "darwin" ? "macOS" : sys;
@@ -351,11 +388,26 @@ function buildIdentity(
   }
   if (imageTools.length > 0) {
     const list = imageTools.map((t) => `'${t}'`).join(" and ");
-    guidelines.push(
-      supportsImages
-        ? `- Tools like ${list} can return native image content. Read visual resources directly when needed.`
-        : `- The active model is text-only: tools like ${list} cannot send images to you (image files come back as text placeholders).`,
-    );
+    const kinds: string[] = [];
+    if (supportsImages) kinds.push("image");
+    if (supportsVideos) kinds.push("video");
+    if (kinds.length === 0) {
+      guidelines.push(
+        `- The active model is text-only: tools like ${list} cannot send images or videos to you (media files come back as text placeholders).`,
+      );
+    } else {
+      guidelines.push(
+        `- Tools like ${list} can return native ${kinds.join(" and ")} content. Read visual resources directly when needed.`,
+      );
+      const missing: string[] = [];
+      if (!supportsImages) missing.push("image");
+      if (!supportsVideos) missing.push("video");
+      if (missing.length > 0) {
+        guidelines.push(
+          `- The active model has no ${missing.join(" or ")} input; those files come back as text placeholders.`,
+        );
+      }
+    }
   }
   if (has("memory_search")) {
     guidelines.push(

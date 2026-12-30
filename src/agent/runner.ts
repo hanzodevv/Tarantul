@@ -2,13 +2,13 @@ import { MessageBuffer } from "./message-buffer.js";
 import { AgentHook } from "./hook.js";
 import type { AgentHookContext, ToolEvent } from "./hook.js";
 import type { Modality } from "../config/schema.js";
+import { imagePlaceholder, modalitiesIncludeImage } from "../utils/images.js";
 import {
-  hasImageBlocks,
-  imagePlaceholder,
-  materializeContent,
-  modalitiesIncludeImage,
-  stripImageBlocks,
-} from "../utils/images.js";
+  type MediaCapabilities,
+  materializeForModalities,
+  stripUnsupportedMedia,
+} from "../utils/media.js";
+import { modalitiesIncludeVideo, videoPlaceholder } from "../utils/video.js";
 import type { Tool } from "./tools/base.js";
 import type { ToolRegistry } from "./tools/registry.js";
 import type { LLMProvider, LLMResponse, ToolCallRequest } from "../providers/base.js";
@@ -92,7 +92,10 @@ export class AgentRunner {
     // -----------------------------------------------------------------------
     const buf = new MessageBuffer();
     buf.appendAll(spec.initialMessages as Record<string, unknown>[]);
-    const supportsImages = modalitiesIncludeImage(spec.inputModalities);
+    const caps: MediaCapabilities = {
+      images: modalitiesIncludeImage(spec.inputModalities),
+      videos: modalitiesIncludeVideo(spec.inputModalities) && this.provider.supportsVideoInput,
+    };
 
     const toolsUsed: string[] = [];
     const usage: Record<string, number> = {};
@@ -137,7 +140,7 @@ export class AgentRunner {
       }
 
       // One shallow array allocation per LLM call — elements are references.
-      const messagesForModel = materializeView(buf.toProviderView(), supportsImages);
+      const messagesForModel = materializeView(buf.toProviderView(), caps);
 
       const ctx: AgentHookContext = { iteration, messages: messagesForModel };
       await hook.beforeIteration(ctx);
@@ -226,7 +229,7 @@ export class AgentRunner {
         const completedToolResults: Record<string, unknown>[] = [];
         for (let i = 0; i < response.toolCalls.length; i++) {
           const tc = response.toolCalls[i]!;
-          const content = this._normalizeToolResult(spec, tc.name, results[i], supportsImages);
+          const content = this._normalizeToolResult(spec, tc.name, results[i], caps);
           const toolMsg: Record<string, unknown> = {
             role: "tool",
             tool_call_id: tc.id,
@@ -552,11 +555,11 @@ export class AgentRunner {
     spec: AgentRunSpec,
     toolName: string,
     result: unknown,
-    supportsImages: boolean,
+    caps: MediaCapabilities,
   ): unknown {
     let filled = ensureNonemptyToolResult(toolName, result);
-    if (!supportsImages && hasImageBlocks(filled)) {
-      filled = stripImageBlocks(filled, { reason: "unsupported" });
+    if (Array.isArray(filled)) {
+      filled = stripUnsupportedMedia(filled, caps);
     }
     if (typeof filled === "string" && filled.length > spec.maxToolResultChars) {
       return filled.slice(0, spec.maxToolResultChars) + "\n... (truncated)";
@@ -606,7 +609,10 @@ function toolOutputText(value: unknown): string {
         if (
           block["type"] === "lazy_image" ||
           block["type"] === "image_url" ||
-          block["type"] === "image"
+          block["type"] === "image" ||
+          block["type"] === "lazy_video" ||
+          block["type"] === "video_url" ||
+          block["type"] === "video"
         ) {
           const meta = block["_meta"] as Record<string, unknown> | undefined;
           const path =
@@ -615,7 +621,11 @@ function toolOutputText(value: unknown): string {
               : typeof meta?.["path"] === "string"
                 ? meta["path"]
                 : undefined;
-          parts.push(imagePlaceholder(path));
+          const isVideo =
+            block["type"] === "lazy_video" ||
+            block["type"] === "video_url" ||
+            block["type"] === "video";
+          parts.push(isVideo ? videoPlaceholder(path) : imagePlaceholder(path));
           continue;
         }
       }
@@ -665,19 +675,17 @@ function estimateToolTokens(tools: ToolRegistry): number {
 }
 
 /**
- * Materialize LazyImageBlocks for vision models, or replace image blocks with
- * text placeholders for text-only models. Operates on a shallow copy array
- * already returned by toProviderView().
+ * Materialize supported lazy media (image/video) for the model, or replace
+ * unsupported media blocks with text placeholders. Operates on a shallow copy
+ * array already returned by toProviderView().
  */
 function materializeView(
   msgs: Record<string, unknown>[],
-  supportsImages: boolean,
+  caps: MediaCapabilities,
 ): Record<string, unknown>[] {
   for (let i = 0; i < msgs.length; i++) {
     const content = msgs[i]!["content"];
-    const resolved = supportsImages
-      ? materializeContent(content)
-      : stripImageBlocks(content, { reason: "unsupported" });
+    const resolved = materializeForModalities(content, caps);
     if (resolved !== content) {
       // Only clone this one message — not the whole array
       msgs[i] = { ...msgs[i]!, content: resolved };

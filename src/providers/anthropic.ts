@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { randomBytes } from "node:crypto";
 import type { ChatOptions, ChatStreamOptions, LLMResponse, ToolCallRequest } from "./base.js";
 import { LLMProvider, sanitizeEmptyContent } from "./base.js";
+import { videoPlaceholder } from "../utils/video.js";
 
 const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const IDLE_TIMEOUT_MS = parseInt(process.env["TARANTUL_STREAM_IDLE_TIMEOUT_S"] ?? "90") * 1000;
@@ -93,6 +94,11 @@ function convertUserContent(content: unknown): unknown {
     if (block["type"] === "image_url") {
       const converted = convertImageBlock(block);
       if (converted) result.push(converted);
+      continue;
+    }
+    if (block["type"] === "video_url" || block["type"] === "lazy_video" || block["type"] === "video") {
+      // Anthropic's Messages API has no native video block; degrade to text.
+      result.push({ type: "text", text: videoPlaceholder(undefined, true) });
       continue;
     }
     result.push(block);
@@ -328,6 +334,7 @@ function parseResponse(response: Anthropic.Message): LLMResponse {
 // ---------------------------------------------------------------------------
 
 export class AnthropicProvider extends LLMProvider {
+  override readonly supportsVideoInput = false;
   private readonly client: Anthropic;
   private readonly defaultModel: string;
   private readonly extraHeaders: Record<string, string>;

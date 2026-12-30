@@ -1,5 +1,6 @@
 import { logger } from "../utils/logger.js";
 import { stripImageBlocks } from "../utils/images.js";
+import { stripAllMediaBlocks } from "../utils/media.js";
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -287,6 +288,22 @@ export function stripImageContent(
   return found ? result : null;
 }
 
+/** Replace image and video blocks with text placeholders (retry fallback). */
+export function stripMediaContent(
+  messages: Record<string, unknown>[],
+): Record<string, unknown>[] | null {
+  let found = false;
+  const result = messages.map((msg) => {
+    const content = msg["content"];
+    if (!Array.isArray(content)) return msg;
+    const stripped = stripAllMediaBlocks(content);
+    if (stripped === content) return msg;
+    found = true;
+    return { ...msg, content: stripped };
+  });
+  return found ? result : null;
+}
+
 // ---------------------------------------------------------------------------
 // Abstract base class
 // ---------------------------------------------------------------------------
@@ -294,6 +311,8 @@ export function stripImageContent(
 export abstract class LLMProvider {
   readonly apiKey: string | null;
   readonly apiBase: string | null;
+  /** Whether the provider API accepts native video content blocks. */
+  readonly supportsVideoInput: boolean = true;
   generation: GenerationSettings = { ...DEFAULT_GENERATION };
 
   constructor(apiKey?: string | null, apiBase?: string | null) {
@@ -418,9 +437,9 @@ export abstract class LLMProvider {
       }
 
       if (!isTransientError(response.content)) {
-        const stripped = stripImageContent(originalMessages);
+        const stripped = stripMediaContent(originalMessages);
         if (stripped !== null && stripped !== opts.messages) {
-          logger.warn("Non-transient LLM error with image content, retrying without images");
+          logger.warn("Non-transient LLM error with media content, retrying without media");
           return call({ ...opts, messages: stripped });
         }
         return response;
