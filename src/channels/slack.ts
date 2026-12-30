@@ -5,6 +5,7 @@ import {
   type SlackEventMiddlewareArgs,
 } from "@slack/bolt";
 import { logger } from "../utils/logger.js";
+import { downloadChannelImage } from "./media.js";
 import { BaseChannel } from "./base.js";
 import type { MessageBus } from "../bus/queue.js";
 import type { OutboundMessage } from "../bus/events.js";
@@ -223,11 +224,13 @@ export class SlackChannel extends BaseChannel {
     const threadTs = await this._resolveThreadTs(ev, chatId);
     const sessionKey = threadTs ? `slack:${chatId}:${threadTs}` : null;
 
+    const media = await this._downloadSlackImages(ev, senderId);
     await this._react(chatId, ev["ts"] as string | undefined);
     await this._handleMessage({
       senderId,
       chatId,
-      content: text,
+      content: text || (media.length > 0 ? "[image attached]" : ""),
+      media,
       metadata: {
         slack: { event: ev, thread_ts: threadTs, channel_type: "channel" },
         is_group: true,
@@ -246,8 +249,8 @@ export class SlackChannel extends BaseChannel {
     const channelType = (event["channel_type"] as string | undefined) ?? "";
     const subtype = event["subtype"] as string | undefined;
 
-    // Ignore bot messages / system subtypes
-    if (!senderId || !chatId || subtype) return;
+    // Ignore bot messages / system subtypes (file_share carries image uploads)
+    if (!senderId || !chatId || (subtype && subtype !== "file_share")) return;
     if (this._botUserId && senderId === this._botUserId) return;
 
     // In channel mode: if mention is present, app_mention fires too — skip to avoid double
@@ -271,11 +274,13 @@ export class SlackChannel extends BaseChannel {
     const threadTs = await this._resolveThreadTs(event, chatId);
     const sessionKey = threadTs && channelType !== "im" ? `slack:${chatId}:${threadTs}` : null;
 
+    const media = await this._downloadSlackImages(event, senderId);
     await this._react(chatId, event["ts"] as string | undefined);
     await this._handleMessage({
       senderId,
       chatId,
-      content: cleaned,
+      content: cleaned || (media.length > 0 ? "[image attached]" : ""),
+      media,
       metadata: {
         slack: { event, thread_ts: threadTs, channel_type: channelType },
         is_group: channelType !== "im",
@@ -288,6 +293,34 @@ export class SlackChannel extends BaseChannel {
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
+
+  private async _downloadSlackImages(
+    event: Record<string, unknown>,
+    senderId: string,
+  ): Promise<string[]> {
+    if (!this.isAllowed(senderId)) return [];
+    const rawFiles = event["files"];
+    if (!Array.isArray(rawFiles) || rawFiles.length === 0) return [];
+    const token = this.config["botToken"] as string | undefined;
+    if (!token) return [];
+    const out: string[] = [];
+    for (const raw of rawFiles) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const file = raw as Record<string, unknown>;
+      const mime = typeof file["mimetype"] === "string" ? file["mimetype"] : "";
+      const name = typeof file["name"] === "string" ? file["name"] : "";
+      const looksImage = mime.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(name);
+      if (!looksImage) continue;
+      const urlRaw = file["url_private_download"] ?? file["url_private"];
+      if (typeof urlRaw !== "string" || !urlRaw) continue;
+      const saved = await downloadChannelImage("slack", urlRaw, {
+        headers: { Authorization: `Bearer ${token}` },
+        filename: name || "image",
+      });
+      if (saved) out.push(saved);
+    }
+    return out;
+  }
 
   private _shouldRespondInChannel(channelType: string, text: string, chatId: string): boolean {
     const policy = (this.config["groupPolicy"] as string | undefined) ?? "mention";

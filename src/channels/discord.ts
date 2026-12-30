@@ -9,6 +9,7 @@ import {
   type ThreadChannel,
 } from "discord.js";
 import { logger } from "../utils/logger.js";
+import { MAX_CHANNEL_MEDIA_BYTES, downloadChannelImage } from "./media.js";
 import { BaseChannel } from "./base.js";
 import type { MessageBus } from "../bus/queue.js";
 import type { OutboundMessage } from "../bus/events.js";
@@ -175,7 +176,19 @@ export class DiscordChannel extends BaseChannel {
       if (!(await this._isGroupMessageForBot(message))) return;
     }
 
-    const content = message.content || "[empty message]";
+    const media: string[] = [];
+    const allowed = this.isAllowed(senderId);
+    for (const attachment of allowed ? message.attachments.values() : []) {
+      const name = attachment.name ?? "image";
+      const contentType = attachment.contentType ?? "";
+      const looksImage = contentType.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(name);
+      if (!looksImage) continue;
+      if (attachment.size && attachment.size > MAX_CHANNEL_MEDIA_BYTES) continue;
+      const saved = await downloadChannelImage("discord", attachment.url, { filename: name });
+      if (saved) media.push(saved);
+    }
+
+    const content = message.content || (media.length > 0 ? "[image attached]" : "[empty message]");
     const metadata: Record<string, unknown> = {
       message_id: message.id,
       user_id: message.author.id,
@@ -193,7 +206,7 @@ export class DiscordChannel extends BaseChannel {
       });
     }
 
-    await this._handleMessage({ senderId, chatId, content, metadata });
+    await this._handleMessage({ senderId, chatId, content, media, metadata });
   }
 
   // ---------------------------------------------------------------------------

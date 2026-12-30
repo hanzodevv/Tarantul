@@ -1,6 +1,7 @@
 import { Bot, Context, InputFile } from "grammy";
 import type { Message, User } from "@grammyjs/types";
 import { logger } from "../utils/logger.js";
+import { downloadChannelImage } from "./media.js";
 import { BaseChannel } from "./base.js";
 import type { MessageBus } from "../bus/queue.js";
 import type { OutboundMessage } from "../bus/events.js";
@@ -455,7 +456,38 @@ export class TelegramChannel extends BaseChannel {
     if (text) contentParts.push(text);
     if (caption && !text) contentParts.push(caption);
 
-    const content = contentParts.join("\n") || "[empty message]";
+    const media: string[] = [];
+    const allowed = this.isAllowed(senderId);
+    const photo = allowed ? msgAny["photo"] : undefined;
+    if (Array.isArray(photo) && photo.length > 0) {
+      const largest = photo[photo.length - 1] as Record<string, unknown>;
+      const fileId = typeof largest["file_id"] === "string" ? largest["file_id"] : undefined;
+      if (fileId) {
+        const saved = await this._downloadTelegramImage(
+          fileId,
+          typeof largest["file_unique_id"] === "string" ? largest["file_unique_id"] : undefined,
+        );
+        if (saved) media.push(saved);
+      }
+    }
+    const doc = allowed ? (msgAny["document"] as Record<string, unknown> | undefined) : undefined;
+    if (
+      doc &&
+      typeof doc["mime_type"] === "string" &&
+      (doc["mime_type"] as string).startsWith("image/")
+    ) {
+      const fileId = typeof doc["file_id"] === "string" ? doc["file_id"] : undefined;
+      if (fileId) {
+        const saved = await this._downloadTelegramImage(
+          fileId,
+          typeof doc["file_name"] === "string" ? doc["file_name"] : undefined,
+        );
+        if (saved) media.push(saved);
+      }
+    }
+
+    const content =
+      contentParts.join("\n") || (media.length > 0 ? "[image attached]" : "[empty message]");
     const metadata: Record<string, unknown> = {
       message_id: message.message_id,
       user_id: user.id,
@@ -486,9 +518,29 @@ export class TelegramChannel extends BaseChannel {
       senderId,
       chatId,
       content,
+      media,
       metadata,
       ...(sessionKey != null ? { sessionKeyOverride: sessionKey } : {}),
     });
+  }
+
+  private async _downloadTelegramImage(
+    fileId: string,
+    fallbackName?: string,
+  ): Promise<string | null> {
+    if (!this._bot) return null;
+    const token = this.config["token"] as string | undefined;
+    if (!token) return null;
+    try {
+      const file = await this._bot.api.getFile(fileId);
+      if (!file.file_path) return null;
+      const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
+      const filename = file.file_path.split("/").pop() ?? fallbackName ?? "image";
+      return await downloadChannelImage("telegram", url, { filename });
+    } catch (err) {
+      logger.warn({ err }, "Telegram image download failed");
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------------------
