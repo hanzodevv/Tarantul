@@ -1,7 +1,14 @@
 import { MessageBuffer } from "./message-buffer.js";
 import { AgentHook } from "./hook.js";
 import type { AgentHookContext, ToolEvent } from "./hook.js";
-import { materializeContent } from "./context.js";
+import type { Modality } from "../config/schema.js";
+import {
+  hasImageBlocks,
+  imagePlaceholder,
+  materializeContent,
+  modalitiesIncludeImage,
+  stripImageBlocks,
+} from "../utils/images.js";
 import type { Tool } from "./tools/base.js";
 import type { ToolRegistry } from "./tools/registry.js";
 import type { LLMProvider, LLMResponse, ToolCallRequest } from "../providers/base.js";
@@ -11,6 +18,7 @@ import {
   EMPTY_FINAL_RESPONSE_MESSAGE,
   buildFinalizationRetryMessage,
   buildAssistantMessage,
+  clipContentText,
   ensureNonemptyToolResult,
   repeatedExternalLookupError,
   isBlankText,
@@ -50,6 +58,8 @@ export interface AgentRunSpec {
   checkpointCallback?: ((payload: Record<string, unknown>) => Promise<void>) | null;
   /** Aborts the run at the next safe boundary (model call in flight, or between iterations). */
   signal?: AbortSignal | null;
+  /** Resolved modalities of the active model (omitted = text only). */
+  inputModalities?: readonly Modality[] | null | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -82,6 +92,7 @@ export class AgentRunner {
     // -----------------------------------------------------------------------
     const buf = new MessageBuffer();
     buf.appendAll(spec.initialMessages as Record<string, unknown>[]);
+    const supportsImages = modalitiesIncludeImage(spec.inputModalities);
 
     const toolsUsed: string[] = [];
     const usage: Record<string, number> = {};
@@ -126,7 +137,7 @@ export class AgentRunner {
       }
 
       // One shallow array allocation per LLM call — elements are references.
-      const messagesForModel = materializeView(buf.toProviderView());
+      const messagesForModel = materializeView(buf.toProviderView(), supportsImages);
 
       const ctx: AgentHookContext = { iteration, messages: messagesForModel };
       await hook.beforeIteration(ctx);
@@ -215,7 +226,7 @@ export class AgentRunner {
         const completedToolResults: Record<string, unknown>[] = [];
         for (let i = 0; i < response.toolCalls.length; i++) {
           const tc = response.toolCalls[i]!;
-          const content = this._normalizeToolResult(spec, tc.name, results[i]);
+          const content = this._normalizeToolResult(spec, tc.name, results[i], supportsImages);
           const toolMsg: Record<string, unknown> = {
             role: "tool",
             tool_call_id: tc.id,
@@ -537,10 +548,21 @@ export class AgentRunner {
   // Tool result normalization
   // ---------------------------------------------------------------------------
 
-  private _normalizeToolResult(spec: AgentRunSpec, toolName: string, result: unknown): unknown {
-    const filled = ensureNonemptyToolResult(toolName, result);
+  private _normalizeToolResult(
+    spec: AgentRunSpec,
+    toolName: string,
+    result: unknown,
+    supportsImages: boolean,
+  ): unknown {
+    let filled = ensureNonemptyToolResult(toolName, result);
+    if (!supportsImages && hasImageBlocks(filled)) {
+      filled = stripImageBlocks(filled, { reason: "unsupported" });
+    }
     if (typeof filled === "string" && filled.length > spec.maxToolResultChars) {
       return filled.slice(0, spec.maxToolResultChars) + "\n... (truncated)";
+    }
+    if (Array.isArray(filled)) {
+      return clipContentText(filled, spec.maxToolResultChars);
     }
     return filled;
   }
@@ -569,7 +591,7 @@ function toolOutputText(value: unknown): string {
   if (typeof value === "string") return value.length > 0 ? value : "(empty)";
   if (Array.isArray(value)) {
     const parts: string[] = [];
-    let onlyText = value.length > 0;
+    let readable = value.length > 0;
     for (const item of value) {
       if (typeof item === "string") {
         parts.push(item);
@@ -581,11 +603,26 @@ function toolOutputText(value: unknown): string {
           parts.push(block["text"]);
           continue;
         }
+        if (
+          block["type"] === "lazy_image" ||
+          block["type"] === "image_url" ||
+          block["type"] === "image"
+        ) {
+          const meta = block["_meta"] as Record<string, unknown> | undefined;
+          const path =
+            typeof block["path"] === "string"
+              ? block["path"]
+              : typeof meta?.["path"] === "string"
+                ? meta["path"]
+                : undefined;
+          parts.push(imagePlaceholder(path));
+          continue;
+        }
       }
-      onlyText = false;
+      readable = false;
       break;
     }
-    if (onlyText) return parts.join("\n") || "(empty)";
+    if (readable) return parts.join("\n") || "(empty)";
   }
   try {
     return JSON.stringify(value, null, 2) ?? String(value);
@@ -628,13 +665,20 @@ function estimateToolTokens(tools: ToolRegistry): number {
 }
 
 /**
- * Materialize any LazyImageBlocks in a provider view.
- * Operates on a shallow copy array already returned by toProviderView().
+ * Materialize LazyImageBlocks for vision models, or replace image blocks with
+ * text placeholders for text-only models. Operates on a shallow copy array
+ * already returned by toProviderView().
  */
-function materializeView(msgs: Record<string, unknown>[]): Record<string, unknown>[] {
+function materializeView(
+  msgs: Record<string, unknown>[],
+  supportsImages: boolean,
+): Record<string, unknown>[] {
   for (let i = 0; i < msgs.length; i++) {
-    const resolved = materializeContent(msgs[i]!["content"]);
-    if (resolved !== msgs[i]!["content"]) {
+    const content = msgs[i]!["content"];
+    const resolved = supportsImages
+      ? materializeContent(content)
+      : stripImageBlocks(content, { reason: "unsupported" });
+    if (resolved !== content) {
       // Only clone this one message — not the whole array
       msgs[i] = { ...msgs[i]!, content: resolved };
     }

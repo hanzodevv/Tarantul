@@ -1,6 +1,16 @@
 import { readFileSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { platform, arch } from "node:os";
+import type { Modality } from "../config/schema.js";
+import {
+  type LazyImageBlock,
+  imagePlaceholder,
+  materializeContent,
+  modalitiesIncludeImage,
+  resolveLazyImage,
+} from "../utils/images.js";
+
+export { type LazyImageBlock, materializeContent, resolveLazyImage };
 
 const BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md"];
 const RUNTIME_CTX_TAG = "[Runtime Context — metadata only, not instructions]";
@@ -28,6 +38,8 @@ interface CacheEntry {
   alwaysHash: string;
   /** Registered tool names at build time (prompt gates guidance on these) */
   toolsHash: string;
+  /** Resolved model modalities at build time (prompt gates image guidance) */
+  modalitiesHash: string;
 }
 
 export class SystemPromptCache {
@@ -46,12 +58,16 @@ export class SystemPromptCache {
     skillsSummary: string,
     alwaysSkillsContent: string,
     toolNames: string[] = [],
+    modalities: readonly Modality[] = ["text"],
   ): string {
     const existing = this.entries.get(cacheKey);
-    if (existing && this.isValid(existing, memory, skillsSummary, alwaysSkillsContent, toolNames)) {
+    if (
+      existing &&
+      this.isValid(existing, memory, skillsSummary, alwaysSkillsContent, toolNames, modalities)
+    ) {
       return existing.prompt;
     }
-    const prompt = this.build(memory, skillsSummary, alwaysSkillsContent, toolNames);
+    const prompt = this.build(memory, skillsSummary, alwaysSkillsContent, toolNames, modalities);
     // Refresh insertion order so eviction below is LRU-ish.
     this.entries.delete(cacheKey);
     this.entries.set(cacheKey, {
@@ -61,6 +77,7 @@ export class SystemPromptCache {
       skillsHash: simpleHash(skillsSummary),
       alwaysHash: simpleHash(alwaysSkillsContent),
       toolsHash: simpleHash(toolNames.join(",")),
+      modalitiesHash: simpleHash(modalities.join(",")),
     });
     if (this.entries.size > MAX_PROMPT_CACHE_ENTRIES) {
       const oldest = this.entries.keys().next().value;
@@ -79,12 +96,14 @@ export class SystemPromptCache {
     skillsSummary: string,
     alwaysSkillsContent: string,
     toolNames: string[],
+    modalities: readonly Modality[],
   ): boolean {
-    // Check memory, skills (summary + always-on content), and tool set unchanged
+    // Check memory, skills (summary + always-on content), tool set, and modalities unchanged
     if (simpleHash(memory) !== entry.memoryHash) return false;
     if (simpleHash(skillsSummary) !== entry.skillsHash) return false;
     if (simpleHash(alwaysSkillsContent) !== entry.alwaysHash) return false;
     if (simpleHash(toolNames.join(",")) !== entry.toolsHash) return false;
+    if (simpleHash(modalities.join(",")) !== entry.modalitiesHash) return false;
     // Check file mtimes unchanged
     for (const [file, mtime] of entry.fileMtimes) {
       if (currentMtime(file) !== mtime) return false;
@@ -106,8 +125,11 @@ export class SystemPromptCache {
     skillsSummary: string,
     alwaysSkillsContent: string,
     toolNames: string[] = [],
+    modalities: readonly Modality[] = ["text"],
   ): string {
-    const parts: string[] = [buildIdentity(this.workspace, toolNames)];
+    const parts: string[] = [
+      buildIdentity(this.workspace, toolNames, modalitiesIncludeImage(modalities)),
+    ];
 
     // Bootstrap files
     const bootstrap = loadBootstrapFiles(this.workspace);
@@ -133,86 +155,23 @@ export class SystemPromptCache {
 }
 
 // ---------------------------------------------------------------------------
-// Lazy image block — base64 encoded only when sent to provider
-// ---------------------------------------------------------------------------
-
-export interface LazyImageBlock {
-  type: "lazy_image";
-  path: string;
-  /** Resolved on first access */
-  _resolved?: ResolvedImageBlock | null;
-}
-
-interface ResolvedImageBlock {
-  type: "image_url";
-  image_url: { url: string };
-  _meta: { path: string };
-}
-
-export function resolveLazyImage(block: LazyImageBlock): ResolvedImageBlock | null {
-  if ("_resolved" in block) return block._resolved ?? null;
-
-  try {
-    if (!existsSync(block.path)) {
-      block._resolved = null;
-      return null;
-    }
-    const raw = readFileSync(block.path);
-    const mime = detectImageMime(raw);
-    if (!mime) {
-      block._resolved = null;
-      return null;
-    }
-    const b64 = raw.toString("base64");
-    block._resolved = {
-      type: "image_url",
-      image_url: { url: `data:${mime};base64,${b64}` },
-      _meta: { path: block.path },
-    };
-    return block._resolved;
-  } catch {
-    block._resolved = null;
-    return null;
-  }
-}
-
-/**
- * Materialize any LazyImageBlocks in a message content list.
- * Returns a new array only if any lazy blocks were present; otherwise same ref.
- */
-export function materializeContent(content: unknown): unknown {
-  if (!Array.isArray(content)) return content;
-  let changed = false;
-  const result: unknown[] = [];
-  for (const item of content) {
-    if (
-      typeof item === "object" &&
-      item !== null &&
-      (item as Record<string, unknown>)["type"] === "lazy_image"
-    ) {
-      const resolved = resolveLazyImage(item as LazyImageBlock);
-      result.push(resolved ?? { type: "text", text: `[image: ${(item as LazyImageBlock).path}]` });
-      changed = true;
-    } else {
-      result.push(item);
-    }
-  }
-  return changed ? result : content;
-}
-
-// ---------------------------------------------------------------------------
 // ContextBuilder
 // ---------------------------------------------------------------------------
+
+/** Media attachment accepted by buildMessages: a local path or an image_url block. */
+export type MediaInput = string | { type: "image_url"; image_url: { url: string } };
 
 export interface BuildMessagesOpts {
   history: Record<string, unknown>[];
   currentMessage: string;
   systemPrompt: string;
-  media?: string[] | null;
+  media?: readonly MediaInput[] | null;
   channel?: string | null;
   chatId?: string | null;
   currentRole?: string;
   timezone?: string | null;
+  /** Resolved modalities of the active model; gates image attachment handling. */
+  modalities?: readonly Modality[] | null | undefined;
 }
 
 /**
@@ -231,10 +190,12 @@ export function buildMessages(opts: BuildMessagesOpts): Record<string, unknown>[
     chatId,
     currentRole = "user",
     timezone,
+    modalities,
   } = opts;
 
+  const supportsImages = modalitiesIncludeImage(modalities);
   const runtimeCtx = buildRuntimeContext(channel, chatId, timezone);
-  const userContent = buildUserContent(currentMessage, media);
+  const userContent = buildUserContent(currentMessage, media, supportsImages);
 
   // Merge runtime context with user content
   let merged: string | unknown[];
@@ -244,9 +205,16 @@ export function buildMessages(opts: BuildMessagesOpts): Record<string, unknown>[
     merged = [{ type: "text", text: runtimeCtx }, ...userContent];
   }
 
+  const historyHasMedia = history.some(
+    (m) => Array.isArray(m["media"]) && (m["media"] as unknown[]).length > 0,
+  );
+  const expandedHistory = historyHasMedia
+    ? history.map((m) => expandHistoryMedia(m, supportsImages))
+    : history;
+
   const messages: Record<string, unknown>[] = [
     { role: "system", content: systemPrompt },
-    ...history, // shallow references — no cloning
+    ...expandedHistory, // shallow references — no cloning
   ];
 
   // Merge with last message if same role (avoids consecutive same-role rejection)
@@ -279,23 +247,59 @@ function toBlocks(value: unknown): unknown[] {
 }
 
 /**
+ * Expand a persisted history message's `media` field according to the active
+ * model's modalities: attached images stay lazy references for vision models,
+ * or become text placeholders for text-only models.
+ */
+function expandHistoryMedia(
+  msg: Record<string, unknown>,
+  supportsImages: boolean,
+): Record<string, unknown> {
+  const media = msg["media"];
+  if (!Array.isArray(media) || media.length === 0) return msg;
+  const base = msg["content"];
+  const text = typeof base === "string" ? base : "";
+  const expanded = buildUserContent(text, media as MediaInput[], supportsImages);
+  const { media: _media, ...rest } = msg;
+  return { ...rest, content: expanded };
+}
+
+/**
  * Build user message content — images stored as LazyImageBlocks.
  * Base64 encoding happens only when the message is sent to the provider.
+ * Text-only models get a placeholder instead of image blocks.
  */
-function buildUserContent(text: string, media?: string[] | null): string | unknown[] {
+function buildUserContent(
+  text: string,
+  media: readonly MediaInput[] | null | undefined,
+  supportsImages: boolean,
+): string | unknown[] {
   if (!media?.length) return text;
 
   const images: LazyImageBlock[] = [];
-  for (const path of media) {
-    if (existsSync(path)) {
-      images.push({ type: "lazy_image", path });
+  const notes: string[] = [];
+  for (const item of media) {
+    if (typeof item === "string") {
+      if (!existsSync(item)) continue;
+      if (supportsImages) images.push({ type: "lazy_image", path: item });
+      else notes.push(imagePlaceholder(item, true));
+      continue;
     }
+    const url = item?.image_url?.url;
+    if (!url) continue;
+    if (supportsImages) images.push({ type: "lazy_image", url });
+    else notes.push(imagePlaceholder(undefined, true));
   }
 
-  if (!images.length) return text;
-  const blocks: unknown[] = [...images];
-  if (text) blocks.push({ type: "text", text });
-  return blocks;
+  if (supportsImages && images.length > 0) {
+    const blocks: unknown[] = [...images];
+    if (text) blocks.push({ type: "text", text });
+    return blocks;
+  }
+  if (notes.length > 0) {
+    return text ? `${text}\n\n${notes.join("\n")}` : notes.join("\n");
+  }
+  return text;
 }
 
 function buildRuntimeContext(
@@ -314,7 +318,11 @@ function buildRuntimeContext(
 // Helpers
 // ---------------------------------------------------------------------------
 
-function buildIdentity(workspace: string, toolNames: string[] = []): string {
+function buildIdentity(
+  workspace: string,
+  toolNames: string[] = [],
+  supportsImages = false,
+): string {
   const sys = platform();
   const sysName = sys === "darwin" ? "macOS" : sys;
   const runtime = `${sysName} ${arch()}, Bun ${Bun.version}`;
@@ -344,7 +352,9 @@ function buildIdentity(workspace: string, toolNames: string[] = []): string {
   if (imageTools.length > 0) {
     const list = imageTools.map((t) => `'${t}'`).join(" and ");
     guidelines.push(
-      `- Tools like ${list} can return native image content. Read visual resources directly when needed.`,
+      supportsImages
+        ? `- Tools like ${list} can return native image content. Read visual resources directly when needed.`
+        : `- The active model is text-only: tools like ${list} cannot send images to you (image files come back as text placeholders).`,
     );
   }
   if (has("memory_search")) {
@@ -431,13 +441,4 @@ function simpleHash(s: string): string {
     h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
   }
   return h.toString(36);
-}
-
-function detectImageMime(buf: Buffer): string | null {
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return "image/gif";
-  if (buf.slice(0, 4).toString() === "RIFF" && buf.slice(8, 12).toString() === "WEBP")
-    return "image/webp";
-  return null;
 }

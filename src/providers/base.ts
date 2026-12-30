@@ -1,4 +1,5 @@
 import { logger } from "../utils/logger.js";
+import { stripImageBlocks } from "../utils/images.js";
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -277,25 +278,11 @@ export function stripImageContent(
   let found = false;
   const result = messages.map((msg) => {
     const content = msg["content"];
-    if (Array.isArray(content)) {
-      const newContent = content.map((b) => {
-        if (
-          typeof b === "object" &&
-          b !== null &&
-          (b as Record<string, unknown>)["type"] === "image_url"
-        ) {
-          found = true;
-          const meta = (b as Record<string, unknown>)["_meta"] as
-            | Record<string, unknown>
-            | undefined;
-          const path = (meta?.["path"] as string) ?? "";
-          return { type: "text", text: path ? `[image: ${path}]` : "[image omitted]" };
-        }
-        return b;
-      });
-      return { ...msg, content: newContent };
-    }
-    return msg;
+    if (!Array.isArray(content)) return msg;
+    const stripped = stripImageBlocks(content);
+    if (stripped === content) return msg;
+    found = true;
+    return { ...msg, content: stripped };
   });
   return found ? result : null;
 }

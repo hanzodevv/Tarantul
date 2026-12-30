@@ -1,5 +1,6 @@
 import { TokenTracker, estimateMessageTokens } from "../utils/tokens.js";
 import { logger } from "../utils/logger.js";
+import { clipContentText } from "../utils/runtime.js";
 
 const SNIP_SAFETY_BUFFER = 1024;
 const MIN_KEPT_MESSAGES = 4;
@@ -108,6 +109,13 @@ export class MessageBuffer {
         msg["content"] = content.slice(0, maxChars) + "\n... (truncated)";
         this.tracker.update(i, msg);
         modified = true;
+      } else if (Array.isArray(content)) {
+        const clipped = clipContentText(content, maxChars);
+        if (clipped !== content) {
+          msg["content"] = clipped;
+          this.tracker.update(i, msg);
+          modified = true;
+        }
       }
     }
     return modified;

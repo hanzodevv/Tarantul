@@ -1,7 +1,18 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+  openSync,
+  readSync,
+  closeSync,
+} from "node:fs";
 import { resolve, join, relative, basename, dirname } from "node:path";
 import { homedir } from "node:os";
 import { Tool, type AskPermission } from "./base.js";
+import { detectImageMime, imagePlaceholder } from "../../utils/images.js";
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -65,10 +76,7 @@ abstract class FsTool extends Tool {
    * approve the access instead of hard-denying. The denial message keeps the
    * "outside allowed" marker so each tool's existing catch handles it.
    */
-  protected async resolveWithPrompt(
-    path: string,
-    args?: Record<string, unknown>,
-  ): Promise<string> {
+  protected async resolveWithPrompt(path: string, args?: Record<string, unknown>): Promise<string> {
     try {
       return this.resolve(path);
     } catch (err) {
@@ -95,7 +103,26 @@ abstract class FsTool extends Tool {
 const MAX_CHARS = 128_000;
 const DEFAULT_LIMIT = 2000;
 
+export type SupportsImages = boolean | (() => boolean);
+
 export class ReadFileTool extends FsTool {
+  private readonly supportsImages: SupportsImages;
+
+  constructor(
+    workspace?: string | null,
+    allowedDir?: string | null,
+    extraAllowedDirs?: string[] | null,
+    askPermission?: AskPermission | null,
+    supportsImages: SupportsImages = true,
+  ) {
+    super(workspace, allowedDir, extraAllowedDirs, askPermission);
+    this.supportsImages = supportsImages;
+  }
+
+  private get imagesEnabled(): boolean {
+    return typeof this.supportsImages === "function" ? this.supportsImages() : this.supportsImages;
+  }
+
   override readonly name = "read_file";
   override get readOnly(): boolean {
     return true;
@@ -133,14 +160,21 @@ export class ReadFileTool extends FsTool {
       if (!existsSync(fp)) return `Error: File not found: ${path}`;
       if (!statSync(fp).isFile()) return `Error: Not a file: ${path}`;
 
+      const size = statSync(fp).size;
+      if (!size) return `(Empty file: ${path})`;
+
+      // Image detection from magic bytes only — don't load/encode the whole
+      // file unless the active model actually accepts image input.
+      const mime = detectFileImageMime(fp);
+      if (mime) {
+        if (!this.imagesEnabled) {
+          return `${imagePlaceholder(fp, true)} (${mime}, ${size} bytes)`;
+        }
+        return [{ type: "lazy_image", path: fp }];
+      }
+
       const raw = readFileSync(fp);
       if (!raw.length) return `(Empty file: ${path})`;
-
-      // Image detection
-      const mime = detectImageMime(raw);
-      if (mime) {
-        return buildImageContentBlocks(raw, mime, fp, `(Image file: ${path})`);
-      }
 
       let text: string;
       try {
@@ -437,41 +471,19 @@ function collectRecursive(
 }
 
 // ---------------------------------------------------------------------------
-// Image detection helpers (lightweight, no external deps)
+// Image detection helper (shared magic-byte detection)
 // ---------------------------------------------------------------------------
 
-const IMAGE_MAGIC: Array<{ bytes: Buffer; mime: string }> = [
-  { bytes: Buffer.from([0xff, 0xd8, 0xff]), mime: "image/jpeg" },
-  { bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), mime: "image/png" },
-  { bytes: Buffer.from([0x47, 0x49, 0x46]), mime: "image/gif" },
-  { bytes: Buffer.from([0x52, 0x49, 0x46, 0x46]), mime: "image/webp" },
-];
-
-function detectImageMime(buf: Buffer): string | null {
-  for (const { bytes, mime } of IMAGE_MAGIC) {
-    if (buf.slice(0, bytes.length).equals(bytes)) return mime;
-  }
-  // WebP check (RIFF....WEBP)
-  if (
-    buf.length >= 12 &&
-    buf.slice(0, 4).equals(Buffer.from("RIFF")) &&
-    buf.slice(8, 12).equals(Buffer.from("WEBP"))
-  ) {
-    return "image/webp";
-  }
-  return null;
-}
-
-function buildImageContentBlocks(
-  buf: Buffer,
-  mime: string,
-  _path: string,
-  fallback: string,
-): unknown[] | string {
+function detectFileImageMime(fp: string): string | null {
+  let fd: number | null = null;
   try {
-    const b64 = buf.toString("base64");
-    return [{ type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }];
+    fd = openSync(fp, "r");
+    const head = Buffer.alloc(16);
+    const bytesRead = readSync(fd, head, 0, head.length, 0);
+    return detectImageMime(head.subarray(0, bytesRead));
   } catch {
-    return fallback;
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
 }

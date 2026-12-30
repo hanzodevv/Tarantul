@@ -99,8 +99,9 @@ function mcpResultToToolOutput(result: McpCallToolResult): unknown {
       case "image": {
         const mime = String(b["mimeType"] ?? "image/png");
         imageBlocks.push({
-          type: "image_url",
-          image_url: { url: `data:${mime};base64,${String(b["data"] ?? "")}` },
+          type: "lazy_image",
+          mime,
+          data: String(b["data"] ?? ""),
         });
         break;
       }
@@ -133,8 +134,8 @@ function mcpResultToToolOutput(result: McpCallToolResult): unknown {
     return prefixed || (result.isError ? "Error: MCP tool call failed" : "(no output)");
   }
 
-  // Mixed text + image content: return as a content-block array (the same
-  // shape ReadFileTool/context.ts already use for images).
+  // Mixed text + image content: return as a content-block array (lazy image
+  // blocks resolve to provider image_url blocks only when sent).
   const out: unknown[] = [];
   if (prefixed) out.push({ type: "text", text: prefixed });
   out.push(...imageBlocks);

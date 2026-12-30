@@ -11,12 +11,12 @@ import { Tool } from "./base.js";
 import { extractReadable } from "./html.js";
 import { type SearchProvider, createSearchProvider } from "./search-providers.js";
 import { checkHostname } from "./ssrf.js";
+import { imagePlaceholder } from "../../utils/images.js";
 
 const MAX_FETCH_BYTES = 2_000_000;
 const MAX_OUTPUT_CHARS = 20_000;
 const FETCH_TIMEOUT_MS = 20_000;
-const USER_AGENT =
-  "Mozilla/5.0 (compatible; tarantul/0.1; +https://github.com/hanzodevv/Tarantul)";
+const USER_AGENT = "Mozilla/5.0 (compatible; tarantul/0.1; +https://github.com/hanzodevv/Tarantul)";
 
 /** Bun's fetch() accepts an extra `proxy` field beyond the standard RequestInit. */
 interface BunFetchInit extends RequestInit {
@@ -90,11 +90,16 @@ export class WebFetchTool extends Tool {
   constructor(
     private readonly proxy: string | null = null,
     private readonly allowPrivate = false,
+    private readonly supportsImages: boolean | (() => boolean) = true,
   ) {
     super();
   }
 
-  async execute(params: Record<string, unknown>): Promise<string> {
+  private get imagesEnabled(): boolean {
+    return typeof this.supportsImages === "function" ? this.supportsImages() : this.supportsImages;
+  }
+
+  async execute(params: Record<string, unknown>): Promise<unknown> {
     const raw = String(params["url"] ?? "").trim();
     if (!raw) return "Error: url is required";
     const maxChars =
@@ -139,6 +144,15 @@ export class WebFetchTool extends Tool {
       }
 
       const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.toLowerCase().startsWith("image/")) {
+        if (!this.imagesEnabled) {
+          await response.body?.cancel().catch(() => {});
+          return `${imagePlaceholder(parsed.toString(), true)} (${contentType})`;
+        }
+        // Let the provider fetch the image URL directly — no base64 round-trip.
+        await response.body?.cancel().catch(() => {});
+        return [{ type: "lazy_image", url: parsed.toString(), path: parsed.toString() }];
+      }
       const buf = await readCapped(response, MAX_FETCH_BYTES);
       const body = buf.toString("utf-8");
 

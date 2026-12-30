@@ -37,6 +37,50 @@ export function ensureNonemptyToolResult(toolName: string, content: unknown): un
   return content;
 }
 
+/**
+ * Clip text payloads inside a content-block array to a char budget, leaving
+ * image blocks untouched. Returns the same array when nothing changed.
+ */
+export function clipContentText(blocks: unknown[], maxChars: number): unknown[] {
+  if (maxChars <= 0) return blocks;
+  let remaining = maxChars;
+  let changed = false;
+  const out: unknown[] = [];
+  for (const item of blocks) {
+    if (typeof item === "string") {
+      if (item.length <= remaining) {
+        out.push(item);
+        remaining -= item.length;
+      } else {
+        out.push(item.slice(0, remaining) + "\n... (truncated)");
+        remaining = 0;
+        changed = true;
+      }
+      continue;
+    }
+    if (
+      typeof item === "object" &&
+      item !== null &&
+      (item as Record<string, unknown>)["type"] === "text" &&
+      typeof (item as Record<string, unknown>)["text"] === "string"
+    ) {
+      const block = item as Record<string, unknown>;
+      const text = block["text"] as string;
+      if (text.length <= remaining) {
+        out.push(item);
+        remaining -= text.length;
+      } else {
+        out.push({ ...block, text: text.slice(0, remaining) + "\n... (truncated)" });
+        remaining = 0;
+        changed = true;
+      }
+      continue;
+    }
+    out.push(item);
+  }
+  return changed ? out : blocks;
+}
+
 export function isBlankText(content: string | null | undefined): boolean {
   return content == null || !content.trim();
 }
